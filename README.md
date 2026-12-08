@@ -378,46 +378,6 @@ The E-ERD uses Crow's Foot notation to express:
 
 ---
 
-## Testing Strategy
-
-### Backend Tests (pytest + pytest-django)
-Located in `backend/*/tests.py`. Covers:
-
-- **rides/tests.py** — Ride booking, driver accept/decline/start/end, vehicle type mismatch validation, fare calculation, driver matching service, WebSocket consumer (RideTrackingConsumer), service registry
-- **safety/tests.py** — SOS Alert model/API, Trusted Contact model/API (18 tests)
-- **accounts/tests.py** — User creation, OTP generation/verification, passenger/driver profile signals (9 pre-existing failures related to `driver_profile` signal — unrelated to current feature work)
-
-Run backend tests:
-```bash
-cd backend
-python -m pytest
-```
-
-### Frontend Tests (Vitest)
-Located in `frontend/src/**/*.test.tsx`. Covers:
-
-- `FareEstimate.test.tsx` — Fare breakdown rendering
-- `RideModeSelector.test.tsx` — Ride mode selection UI
-- `RideTrackingMap.test.tsx` — Leaflet map, WebSocket connection, driver position updates, SOS messages
-- `SOSButton.test.tsx` — SOS trigger flow, confirmation dialog, geolocation, error handling
-
-Run frontend tests:
-```bash
-cd frontend
-npm run test
-```
-
-### E2E Tests (Playwright)
-Located in `frontend/e2e/*.spec.ts`. Covers full user journeys including login (all user types), ride booking, driver onboarding, and trip execution flow.
-
-Run E2E tests:
-```bash
-cd frontend
-npx playwright test
-```
-
----
-
 ## Future Security Considerations
 
 - **JWT token rotation** and refresh token reuse detection
@@ -444,14 +404,8 @@ npx playwright test
 
 ---
 
-## Testing Strategy
-
-See the dedicated [Testing Strategy](#testing-strategy) section above for backend unit tests, frontend component tests, and Playwright E2E test coverage.
-
----
-
 ## Project Status and Academic Use
 
-Sakay.ph is a student capstone project for CCS670 Object-Oriented Software Development. Features #1 (Authentication), #2 (Driver Onboarding & Accreditation), #3 (Ride Booking & Matching), and #4 (Trip Execution & Tracking) are implemented and verified. Feature #5 (Pakyawan Share-Ride) is planned as the next development phase.
+Sakay.ph is a student capstone project for CCS670 Object-Oriented Software Development. Features #1 (Authentication), #2 (Driver Onboarding & Accreditation), #3 (Ride Booking & Matching), and #4 (Trip Execution & Tracking) are implemented and verified.
 
 This project is for academic learning purposes and is not affiliated with Uber, Grab, Angkas, or any commercial ride-hailing service.
