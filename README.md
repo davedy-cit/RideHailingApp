@@ -301,19 +301,29 @@ Refer to the `docs/` folder for detailed implementation documentation:
 | Error Log | `docs/ERROR_LOG.md` | Known issues and error tracking |
 
 ### Crow's Foot ERD
-The Crow's Foot ERD is captured in `uml/eer_development.puml` (PlantUML). Render it with any PlantUML-compatible viewer to see entity relationships, cardinality, and constraints.
+The Crow's Foot ERD is captured in `docs/uml/er-diagram/eer_development.puml` (PlantUML). Render it with any PlantUML-compatible viewer to see entity relationships, cardinality, and constraints.
+
+![Crow's Foot Entity Relationship Diagram](docs/uml/er-diagram/eer_development.png)
 
 ### Use Case Diagram
-Located at `uml/usecase_development.puml`. Shows Passenger, Driver, LGUOfficer, and Administrator actors with their respective use cases.
+Located at `docs/uml/use-case/usecase_development.puml`. Shows Passenger, Driver, LGUOfficer, and Administrator actors with their respective use cases.
+
+![Use Case Diagram](docs/uml/use-case/usecase_development.png)
 
 ### Class Diagram
-Located at `uml/class_development.puml`. Shows User, Passenger, Driver, Ride, RideLeg, Location, RideMode, Vehicle, Accreditation, SOSAlert, TrustedContact, Payment, and related entities.
+Located at `docs/uml/class/class_development.puml`. Shows User, Passenger, Driver, Ride, RideLeg, Location, RideMode, Vehicle, Accreditation, SOSAlert, TrustedContact, Payment, and related entities.
+
+![Class Diagram](docs/uml/class/class_development.png)
 
 ### Sequence Diagram
-Located at `uml/sequence_development.puml`. Covers key flows: ride booking, driver matching, ride acceptance, WebSocket location updates, and SOS alert triggering.
+Located at `docs/uml/sequence/sequence_development.puml`. Covers key flows: ride booking, driver matching, ride acceptance, WebSocket location updates, and SOS alert triggering.
+
+![Sequence Diagram](docs/uml/sequence/sequence_development.png)
 
 ### Activity Diagram
-Located at `uml/activity_development.puml`. Models end-to-end workflows such as ride request → driver match → ride start → ride end → rating.
+Located at `docs/uml/activity/activity_development.puml`. Models end-to-end workflows such as ride request → driver match → ride start → ride end → rating.
+
+![Activity Diagram](docs/uml/activity/activity_development.png)
 
 ---
 
