@@ -340,7 +340,7 @@ export interface BadgeData {
   lgu_unit: string;
   issued_at: string;
   expires_at: string;
-  qr_code_url: string;
+  qr_code_url?: string;
   verification_url: string;
 }
 
@@ -626,6 +626,7 @@ export interface RideCreateRequest {
   mode_code: RideModeType;
   passenger_notes?: string;
   is_trip_chain?: boolean;
+  is_shared?: boolean;
 }
 
 export interface RideCancelRequest {
@@ -703,6 +704,44 @@ export interface SOSAlertResolveResponse {
   status: string;
 }
 
+// ==================== PAKYAWAN SHARE-RIDE TYPES ====================
+
+export type PakyawanGroupStatus = 'forming' | 'matched' | 'ongoing' | 'completed' | 'cancelled';
+
+export interface PakyawanGroup {
+  id: string;
+  ride: string;
+  direction: string;
+  max_seats: number;
+  matched_seats: number;
+  group_status: PakyawanGroupStatus;
+  group_status_display: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FareShare {
+  id: string;
+  passenger: string;
+  passenger_name: string;
+  group: string;
+  passenger_count: number;
+  share_amount: string;
+  is_paid: boolean;
+  paid_at: string | null;
+}
+
+export interface CreatePakyawanGroupRequest {
+  ride_id: string;
+  direction: string;
+  max_seats?: number;
+}
+
+export interface JoinPakyawanGroupRequest {
+  group_id: string;
+  ride_id: string;
+}
+
 // ==================== UI STATE ====================
 
 export interface Toast {
@@ -719,4 +758,93 @@ export interface ModalProps {
   title?: string;
   children: React.ReactNode;
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
+}
+
+// ==================== PAYMENT & WALLET TYPES ====================
+
+export type WalletType = 'passenger' | 'driver' | 'system';
+export type PaymentStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'refunded' | 'cancelled';
+export type PaymentType = 'ride_fare' | 'wallet_topup' | 'driver_payout' | 'refund' | 'cancellation_fee';
+export type PaymentMethod = 'gcash' | 'maya' | 'cash' | 'card' | 'bank_transfer' | 'wallet';
+export type PayoutStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type ReceiptType = 'ride_fare' | 'wallet_topup' | 'driver_payout';
+
+export interface Wallet {
+  id: string;
+  user: string;
+  user_name?: string;
+  user_phone?: string;
+  wallet_type: WalletType;
+  balance: string;
+  currency: string;
+  is_active: boolean;
+  last_transaction_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Payment {
+  id: string;
+  user: string;
+  user_name?: string;
+  ride?: string;
+  ride_id?: string;
+  payment_type: PaymentType;
+  payment_method: PaymentMethod;
+  amount: string;
+  currency: string;
+  status: PaymentStatus;
+  external_reference?: string;
+  processed_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaymentProcessRequest {
+  ride_id: string;
+  payment_method: PaymentMethod;
+}
+
+export interface WalletTopUpRequest {
+  amount: string;
+  payment_method: PaymentMethod;
+}
+
+export interface Payout {
+  id: string;
+  driver: string;
+  driver_name?: string;
+  amount: string;
+  currency: string;
+  status: PayoutStatus;
+  period_start: string;
+  period_end: string;
+  payout_method: string;
+  payout_account: string;
+  payout_name: string;
+  external_reference?: string;
+  processed_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PayoutCreateRequest {
+  amount: string;
+  payout_method: string;
+  payout_account: string;
+  payout_name: string;
+  period_start: string;
+  period_end: string;
+}
+
+export interface Receipt {
+  id: string;
+  payment?: string;
+  receipt_number: string;
+  receipt_type: ReceiptType;
+  payment_amount?: string;
+  payment_type?: string;
+  user_name?: string;
+  issued_at: string;
+  download_url?: string;
 }
