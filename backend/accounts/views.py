@@ -391,6 +391,9 @@ class DriverProfileViewSet(viewsets.GenericViewSet):
             user.user_role = User.UserRole.DRIVER
             user.save(update_fields=['user_role'])
 
+        # Check if driver profile already exists (e.g. created by post_save signal)
+        driver_exists = Driver.objects.filter(id=user.id).exists()
+
         # Let serializer handle creation/update - don't pre-create Driver
         serializer = DriverRegistrationSerializer(
             data=request.data, context={'request': request}
@@ -398,15 +401,45 @@ class DriverProfileViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         driver = serializer.save()
 
+        status_code = status.HTTP_200_OK if driver_exists else status.HTTP_201_CREATED
         return Response(
             DriverProfileSerializer(driver).data,
-            status=status.HTTP_201_CREATED
+            status=status_code
         )
+
+    @action(detail=False, methods=['post'])
+    def accredit(self, request):
+        """Test-only: accredit the driver (sets accreditation_status to verified).
+
+        Only available in DEBUG mode. Used by E2E tests to accredit drivers
+        so they can access endpoints requiring IsAccreditedDriver permission.
+        """
+        if not settings.DEBUG:
+            return Response(
+                {'error': 'Endpoint only available in debug mode.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        driver = request.user.driver_profile
+        driver.accreditation_status = Driver.AccreditationStatus.VERIFIED
+        driver.save(update_fields=['accreditation_status', 'updated_at'])
+
+        return Response({
+            'success': True,
+            'message': 'Driver accredited successfully.',
+            'accreditation_status': driver.accreditation_status,
+        }, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['put', 'patch'])
     def update_profile(self, request):
         """Update driver profile."""
-        driver = request.user.driver_profile
+        try:
+            driver = request.user.driver_profile
+        except Driver.DoesNotExist:
+            return Response(
+                {'success': False, 'error': 'Driver profile not found.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         serializer = DriverProfileSerializer(driver, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -415,7 +448,13 @@ class DriverProfileViewSet(viewsets.GenericViewSet):
     @action(detail=False, methods=['post'])
     def go_online(self, request):
         """Set driver as online."""
-        driver = request.user.driver_profile
+        try:
+            driver = request.user.driver_profile
+        except Driver.DoesNotExist:
+            return Response(
+                {'success': False, 'error': 'Driver profile not found. Please complete your driver registration.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         try:
             driver.go_online()
             return Response({'success': True, 'message': 'You are now online'})
@@ -428,7 +467,13 @@ class DriverProfileViewSet(viewsets.GenericViewSet):
     @action(detail=False, methods=['post'])
     def go_offline(self, request):
         """Set driver as offline."""
-        driver = request.user.driver_profile
+        try:
+            driver = request.user.driver_profile
+        except Driver.DoesNotExist:
+            return Response(
+                {'success': False, 'error': 'Driver profile not found.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         driver.go_offline()
         return Response({'success': True, 'message': 'You are now offline'})
 
@@ -453,7 +498,13 @@ class DriverProfileViewSet(viewsets.GenericViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        driver = request.user.driver_profile
+        try:
+            driver = request.user.driver_profile
+        except Driver.DoesNotExist:
+            return Response(
+                {'success': False, 'error': 'Driver profile not found.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         driver.update_location(latitude, longitude)
 
         return Response({
