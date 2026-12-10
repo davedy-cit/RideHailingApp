@@ -1,8 +1,9 @@
 // Protected Route Components for Authentication & Authorization
-import React from 'react';
-import { Navigate, useLocation, Outlet } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Navigate, useLocation, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { Spinner } from '../ui/Spinner';
+import { driverApi } from '../../services/api';
 
 export const PrivateRoute: React.FC = () => {
   const { isLoading, isAuthenticated } = useAuth();
@@ -25,6 +26,58 @@ export const PrivateRoute: React.FC = () => {
 
 export const DriverRoute: React.FC = () => {
   const { user, isLoading, isAuthenticated, userLoaded } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [accreditationChecked, setAccreditationChecked] = useState(false);
+  const [redirectPath, setRedirectPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Pages that do not require accreditation verification
+    const exemptPaths = [
+      '/driver/accreditation/status',
+      '/driver/registration',
+      '/driver/register',
+    ];
+
+    if (exemptPaths.includes(location.pathname)) {
+      setAccreditationChecked(true);
+      setRedirectPath(null);
+      return;
+    }
+
+    // If already checked and no redirect needed, skip re-check
+    if (accreditationChecked && redirectPath === null) {
+      return;
+    }
+
+    const checkAccreditation = async () => {
+      if (!user || user.user_role !== 'driver') {
+        setAccreditationChecked(true);
+        return;
+      }
+
+      try {
+        const accreditation = await driverApi.getAccreditation();
+        if (accreditation.accreditation_status === 'verified') {
+          // Fully accredited — allow access to all driver features
+          setRedirectPath(null);
+          setAccreditationChecked(true);
+        } else {
+          // Has accreditation record but not yet verified — show status page
+          setRedirectPath('/driver/accreditation/status');
+          setAccreditationChecked(true);
+          navigate('/driver/accreditation/status', { replace: true });
+        }
+      } catch (error) {
+        // No accreditation record exists (endpoint returns 500) — redirect to application form
+        setRedirectPath('/driver/registration');
+        setAccreditationChecked(true);
+        navigate('/driver/registration', { replace: true });
+      }
+    };
+
+    checkAccreditation();
+  }, [user, location.pathname, navigate, accreditationChecked, redirectPath]);
 
   if (isLoading || !userLoaded) {
     return (
@@ -36,6 +89,18 @@ export const DriverRoute: React.FC = () => {
 
   if (!isAuthenticated || !user || user.user_role !== 'driver') {
     return <Navigate to="/login" replace />;
+  }
+
+  if (!accreditationChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (redirectPath) {
+    return <Navigate to={redirectPath} replace />;
   }
 
   return <Outlet />;
@@ -105,7 +170,7 @@ export const RoleRedirect: React.FC = () => {
     case 'lgu_officer':
       return <Navigate to="/lgu/dashboard" replace />;
     case 'passenger':
-      return <Navigate to="/passenger/book" replace />;
+      return <Navigate to="/passenger/dashboard" replace />;
     default:
       return <Navigate to="/login" replace />;
   }
