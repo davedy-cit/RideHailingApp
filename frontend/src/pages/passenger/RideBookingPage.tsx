@@ -8,13 +8,14 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, MapPin, ChevronRight, Clock, Phone, AlertCircle, CheckCircle, Car } from 'lucide-react';
+import { Search, MapPin, ChevronRight, Clock, Phone, AlertCircle, CheckCircle, Car, ArrowLeft, Share2, Info } from 'lucide-react';
 import type { RideMode, Ride, RideCreateRequest } from '../../types';
 import { OSMMap, DEFAULT_CENTER, MAP_ICONS } from '../../components/maps/OSMMap';
 import { usePlacesAutocomplete, useGeolocation } from '../../hooks';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { rideApi } from '../../services/rideApi';
+import { pakyawanApi } from '../../services/pakyawanApi';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Card, CardHeader, CardContent } from '../../components/ui/Card';
@@ -46,6 +47,9 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
   const [isBooking, setIsBooking] = useState(false);
   const [ride, setRide] = useState<Ride | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
+
+  // Pakyawan (share-ride) state
+  const [isShared, setIsShared] = useState(false);
 
   // Autocomplete state
   const { predictions: pickupPredictions, search: searchPickup, clear: clearPickup } = usePlacesAutocomplete();
@@ -120,6 +124,13 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
     estimateFare();
   }, [selectedMode, estimateFare]);
 
+  // Auto-set ride type (shared/private) based on selected mode's is_shared flag
+  useEffect(() => {
+    if (selectedMode) {
+      setIsShared(selectedMode.is_shared);
+    }
+  }, [selectedMode]);
+
   // Handle booking
   const handleBookRide = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,6 +153,7 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
         dropoff_lng: dropoffCoords.lng,
         mode_code: selectedMode.mode_code,
         is_trip_chain: false,
+        is_shared: isShared,
       };
 
       const newRide = await rideApi.createRide(rideData);
@@ -153,8 +165,33 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
         message: `Your ${newRide.mode.mode_name} ride has been requested.`,
       });
 
-      // Navigate to ride details/tracking
-      navigate(`/passenger/rides/${newRide.id}`);
+      // Navigate to Pakyawan group page for shared rides, otherwise to ride tracking
+      if (isShared) {
+        // Auto-create Pakyawan group with derived direction and max seats
+        const direction = `${pickupAddress} → ${dropoffAddress}`;
+        const maxSeats = selectedMode?.seat_capacity || 4;
+        try {
+          await pakyawanApi.createGroup({
+            ride_id: newRide.id,
+            direction,
+            max_seats: maxSeats,
+          });
+          showToast({
+            type: 'success',
+            title: 'Pakyawan group created',
+            message: `Share-ride group created with ${maxSeats} max seats.`,
+          });
+        } catch (groupError: any) {
+          showToast({
+            type: 'error',
+            title: 'Ride booked but group creation failed',
+            message: groupError.response?.data?.error || 'You can create a Pakyawan group from the Pakyawan page.',
+          });
+        }
+        navigate(`/passenger/pakyawan?ride_id=${newRide.id}`);
+      } else {
+        navigate(`/passenger/rides/${newRide.id}`);
+      }
     } catch (error: any) {
       const errorMessage = error.response?.data?.error?.message
         || error.response?.data?.error
@@ -302,6 +339,9 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-4">
+              <Button variant="ghost" size="sm" onClick={() => navigate('/passenger/dashboard')} leftIcon={<ArrowLeft className="w-4 h-4" />}>
+                Back to Dashboard
+              </Button>
               <h1 className="text-xl font-bold text-gray-900">Book a Ride</h1>
             </div>
             {user && (
@@ -454,6 +494,69 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
               </CardContent>
             </Card>
 
+            {/* Ride Type */}
+            <Card>
+              <CardHeader title="Ride Type" subtitle="Choose how you want to travel" />
+              <CardContent className="p-4">
+                <div className="flex items-center gap-4">
+                  <Button
+                    variant={isShared ? 'outline' : 'primary'}
+                    size="sm"
+                    onClick={() => setIsShared(false)}
+                    leftIcon={<Car className="w-4 h-4" />}
+                    className="flex-1"
+                    disabled={selectedMode?.is_shared}
+                  >
+                    Private Ride
+                  </Button>
+                  <Button
+                    variant={isShared ? 'primary' : 'outline'}
+                    size="sm"
+                    onClick={() => setIsShared(true)}
+                    leftIcon={<Share2 className="w-4 h-4" />}
+                    className="flex-1"
+                    disabled={selectedMode?.is_shared === false}
+                  >
+                    Share Ride (Pakyawan)
+                  </Button>
+                </div>
+                {selectedMode && (
+                  <div className="mt-3 p-3 bg-blue-50 rounded-lg border border-blue-100">
+                    <div className="flex items-start gap-2">
+                      <Info className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
+                      <div>
+                        <p className="text-sm text-blue-700 font-medium">
+                          {selectedMode.is_shared
+                            ? 'Shared Ride Mode'
+                            : 'Private Ride Mode'}
+                        </p>
+                        <p className="text-xs text-blue-600">
+                          {selectedMode.is_shared
+                            ? 'Only Share Ride (Pakyawan) is available for shared vehicles.'
+                            : 'Only Private Ride is available for private vehicles.'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {isShared && (
+                  <div className="mt-4 pt-4 border-t border-gray-100 bg-gray-50 p-4 rounded-lg">
+                    <div className="flex items-center gap-4 text-sm text-gray-600">
+                      <span>
+                        <strong>Direction:</strong> {pickupAddress} → {dropoffAddress}
+                      </span>
+                      <span>
+                        <strong>Max Seats:</strong> {selectedMode?.seat_capacity || 4}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-2">
+                      Direction and max seats are automatically set from your trip details and selected ride mode.
+                    </p>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
             {/* Fare Estimate */}
             {pickupCoords && dropoffCoords && selectedMode && (
               <Card>
@@ -464,6 +567,58 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
                     distance_km={estimate?.distance_km}
                     duration_min={estimate?.duration_min}
                   />
+                  {isShared && estimate && selectedMode && (
+                    <div className="mt-4 p-3 bg-green-50 rounded-lg border border-green-100">
+                      <div className="flex items-start gap-2">
+                        <Share2 className="w-4 h-4 text-green-600 mt-0.5 shrink-0" />
+                        <div className="flex-1">
+                          <div className="space-y-3">
+                            <div className="flex items-start gap-2">
+                              <div className="flex-1">
+                                <p className="text-sm text-green-700 font-medium">Per-Passenger Fare (Shared)</p>
+                                <p className="text-lg font-bold text-green-600">
+                                  ₱{(parseFloat(estimate.total_fare) / (selectedMode.seat_capacity || 4)).toFixed(2)}
+                                  per passenger
+                                </p>
+                              </div>
+                              <div className="text-right">
+                                <p className="text-xs text-green-500 font-medium">{selectedMode.seat_capacity} seats</p>
+                                <p className="text-xs text-green-500">shared ride</p>
+                              </div>
+                            </div>
+                            <div className="pt-2 border-t border-green-200/50 space-y-2">
+                              <div className="flex justify-between text-xs text-green-600">
+                                <span>Base Fare per Passenger</span>
+                                <span>₱{(parseFloat(estimate.base_fare) / (selectedMode.seat_capacity || 4)).toFixed(2)}</span>
+                              </div>
+                              <div className="flex justify-between text-xs text-green-600">
+                                <span>Distance Fare per Passenger</span>
+                                <span>₱{(parseFloat(estimate.distance_fare) / (selectedMode.seat_capacity || 4)).toFixed(2)}</span>
+                              </div>
+                              <div className="flex justify-between text-xs text-green-600">
+                                <span>Booking Fee per Passenger</span>
+                                <span>₱{(parseFloat(estimate.booking_fee) / (selectedMode.seat_capacity || 4)).toFixed(2)}</span>
+                              </div>
+                              {parseFloat(estimate.surge_amount) > 0 && (
+                                <div className="flex justify-between text-xs text-green-600">
+                                  <span>Surge per Passenger</span>
+                                  <span>₱{(parseFloat(estimate.surge_amount) / (selectedMode.seat_capacity || 4)).toFixed(2)}</span>
+                                </div>
+                              )}
+                              <div className="flex justify-between text-xs font-semibold text-green-800 pt-1 border-t border-green-200/50">
+                                <span>Total per Passenger</span>
+                                <span>₱{(parseFloat(estimate.total_fare) / (selectedMode.seat_capacity || 4)).toFixed(2)}</span>
+                              </div>
+                            </div>
+                            <p className="text-xs text-green-500 mt-2">
+                              Total fare ₱{parseFloat(estimate.total_fare).toFixed(2)} ÷ {selectedMode.seat_capacity} seats =
+                              ₱{(parseFloat(estimate.total_fare) / (selectedMode.seat_capacity || 4)).toFixed(2)} per passenger
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {isEstimating && (
                     <div className="mt-4 flex justify-center">
                       <Spinner size="sm" />
