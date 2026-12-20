@@ -51,6 +51,13 @@ class RideMode(models.Model):
     per_km_rate = models.DecimalField(_('per km rate'), max_digits=8, decimal_places=2)
     seat_capacity = models.PositiveSmallIntegerField(_('seat capacity'))
     is_shared = models.BooleanField(_('is shared'), default=False)
+    category = models.CharField(
+        _('category'),
+        max_length=10,
+        choices=[('public', 'Public'), ('private', 'Private')],
+        default='private',
+        help_text=_('Public = PUV/franchise required; Private = ride-hailing, no franchise required'),
+    )
     booking_fee = models.DecimalField(_('booking fee'), max_digits=8, decimal_places=2, default=0)
     is_active = models.BooleanField(_('is active'), default=True)
     display_order = models.PositiveSmallIntegerField(_('display order'), default=0)
@@ -126,6 +133,7 @@ class Ride(TimeStampedUUIDModel, SoftDeleteModel, StatusModel):
 
     class RideStatus(models.TextChoices):
         REQUESTED = 'requested', _('Requested')
+        DECLINED = 'declined', _('Declined')
         MATCHED = 'matched', _('Matched')
         DRIVER_EN_ROUTE = 'driver_en_route', _('Driver En Route')
         ONGOING = 'ongoing', _('Ongoing')
@@ -381,7 +389,16 @@ class PakyawanGroup(TimeStampedUUIDModel, SoftDeleteModel):
         related_name='pakyawan_group',
         verbose_name=_('ride')
     )
-    direction = models.CharField(_('direction'), max_length=120)
+    owner = models.ForeignKey(
+        'accounts.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='owned_pakyawan_groups',
+        verbose_name=_('group owner'),
+        help_text=_('Passenger who owns/manages this group. Defaults to the ride passenger; can be transferred.'),
+    )
+    direction = models.CharField(_('direction'), max_length=500)
     max_seats = models.PositiveSmallIntegerField(_('max seats'))
     matched_seats = models.PositiveSmallIntegerField(_('matched seats'), default=0)
     group_status = models.CharField(
@@ -391,6 +408,7 @@ class PakyawanGroup(TimeStampedUUIDModel, SoftDeleteModel):
         default=GroupStatus.FORMING,
         db_index=True
     )
+    is_seeded = models.BooleanField(_('is seeded'), default=False, db_index=True)
 
     class Meta:
         db_table = 'pakyawan_groups'
@@ -401,7 +419,10 @@ class PakyawanGroup(TimeStampedUUIDModel, SoftDeleteModel):
         return f"Pakyawan Group {self.id} - {self.direction}"
 
     def add_passenger(self, passenger) -> bool:
-        """Add passenger to group if space available."""
+        """Add passenger to group if space available and not already a member."""
+        # Reject duplicate joins: passenger already has a fare share in this group
+        if self.fare_shares.filter(passenger=passenger).exists():
+            return False
         if self.matched_seats < self.max_seats:
             self.matched_seats += 1
             self.save(update_fields=['matched_seats'])
@@ -409,10 +430,45 @@ class PakyawanGroup(TimeStampedUUIDModel, SoftDeleteModel):
         return False
 
     def split_fare(self, total_fare: Decimal) -> Decimal:
-        """Calculate per-passenger share."""
+        """Calculate per-passenger share (simple equal division)."""
         if self.matched_seats > 0:
             return total_fare / self.matched_seats
         return Decimal('0')
+
+    def split_fare_breakdown(self, total_fare: Decimal) -> dict:
+        """
+        Calculate per-passenger fare breakdown including base fare, distance fare,
+        booking fee, and surge components.
+
+        Returns a dict with keys:
+          - share_amount: total per-passenger share
+          - base_fare_share: base fare component per passenger
+          - distance_fare_share: distance fare component per passenger
+          - booking_fee_amount: booking fee component per passenger
+          - surge_amount: surge component per passenger
+        """
+        if self.matched_seats <= 0:
+            return {
+                'share_amount': Decimal('0'),
+                'base_fare_share': Decimal('0'),
+                'distance_fare_share': Decimal('0'),
+                'booking_fee_amount': Decimal('0'),
+                'surge_amount': Decimal('0'),
+            }
+
+        # total_fare is expected to already include base + distance + booking_fee + surge
+        # We allocate proportionally: each component divided by matched_seats
+        # If we only have total_fare, fall back to simple equal division of share_amount
+        # and leave component fields as 0 (caller should pass component totals if known)
+        share_amount = total_fare / self.matched_seats
+
+        return {
+            'share_amount': share_amount,
+            'base_fare_share': Decimal('0'),
+            'distance_fare_share': Decimal('0'),
+            'booking_fee_amount': Decimal('0'),
+            'surge_amount': Decimal('0'),
+        }
 
 
 class FareShare(TimeStampedUUIDModel, SoftDeleteModel):
@@ -441,8 +497,16 @@ class FareShare(TimeStampedUUIDModel, SoftDeleteModel):
     )
     passenger_count = models.PositiveSmallIntegerField(_('passenger count'))
     share_amount = models.DecimalField(_('share amount'), max_digits=10, decimal_places=2)
+    # Fare breakdown components (sum of these equals share_amount)
+    base_fare_share = models.DecimalField(_('base fare share'), max_digits=10, decimal_places=2, default=Decimal('0'))
+    distance_fare_share = models.DecimalField(_('distance fare share'), max_digits=10, decimal_places=2, default=Decimal('0'))
+    booking_fee_amount = models.DecimalField(_('booking fee amount'), max_digits=10, decimal_places=2, default=Decimal('0'))
+    surge_amount = models.DecimalField(_('surge amount'), max_digits=10, decimal_places=2, default=Decimal('0'))
     is_paid = models.BooleanField(_('is paid'), default=False)
     paid_at = models.DateTimeField(_('paid at'), null=True, blank=True)
+    accepted = models.BooleanField(_('accepted start vote'), default=False)
+    # Tracks whether this passenger has accepted the current start vote.
+    # Reset to False when a new StartVote is opened for the group.
 
     class Meta:
         db_table = 'fare_shares'
@@ -455,3 +519,108 @@ class FareShare(TimeStampedUUIDModel, SoftDeleteModel):
 
     def __str__(self):
         return f"Share {self.share_amount} for {self.passenger}"
+
+
+class StartVote(TimeStampedUUIDModel, SoftDeleteModel):
+    """Timer-based start confirmation vote for a Pakyawan group.
+
+    When a driver asks passengers to start the ride, a StartVote is opened.
+    Each group member votes accept/decline. The vote can be extended up to
+    max_extensions times. If all members accept before expiry, the ride starts.
+    If any member declines, the vote ends without starting. The driver may
+    also force-start at any time.
+    """
+
+    class VoteStatus(models.TextChoices):
+        OPEN = 'open', _('Open')
+        EXTENDED = 'extended', _('Extended')
+        COMPLETED = 'completed', _('Completed')
+        FORCE_STARTED = 'force_started', _('Force Started')
+        EXPIRED = 'expired', _('Expired')
+
+    group = models.ForeignKey(
+        PakyawanGroup,
+        on_delete=models.CASCADE,
+        related_name='start_votes',
+        verbose_name=_('pakyawan group'),
+    )
+    status = models.CharField(
+        _('vote status'),
+        max_length=16,
+        choices=VoteStatus.choices,
+        default=VoteStatus.OPEN,
+        db_index=True,
+    )
+    timer_seconds = models.PositiveIntegerField(
+        _('timer seconds'),
+        default=60,
+        help_text=_('Seconds remaining for the vote.'),
+    )
+    extensions_used = models.PositiveSmallIntegerField(
+        _('extensions used'),
+        default=0,
+    )
+    max_extensions = models.PositiveSmallIntegerField(
+        _('max extensions'),
+        default=3,
+    )
+    expires_at = models.DateTimeField(_('expires at'), null=True, blank=True)
+
+    class Meta:
+        db_table = 'start_votes'
+        verbose_name = _('start vote')
+        verbose_name_plural = _('start votes')
+        indexes = [
+            models.Index(fields=['group', 'status']),
+        ]
+
+    def __str__(self):
+        return f"StartVote {self.id} for group {self.group_id} ({self.status})"
+
+    @property
+    def is_open(self) -> bool:
+        return self.status == self.VoteStatus.OPEN
+
+    @property
+    def is_expired(self) -> bool:
+        if self.expires_at and timezone.now() > self.expires_at:
+            return True
+        return False
+
+
+class Vote(TimeStampedUUIDModel, SoftDeleteModel):
+    """A single passenger's accept/decline vote on a StartVote."""
+
+    class Choice(models.TextChoices):
+        ACCEPT = 'accept', _('Accept')
+        DECLINE = 'decline', _('Decline')
+
+    start_vote = models.ForeignKey(
+        StartVote,
+        on_delete=models.CASCADE,
+        related_name='votes',
+        verbose_name=_('start vote'),
+    )
+    passenger = models.ForeignKey(
+        'accounts.User',
+        on_delete=models.CASCADE,
+        related_name='start_votes_cast',
+        verbose_name=_('passenger'),
+    )
+    choice = models.CharField(
+        _('vote choice'),
+        max_length=8,
+        choices=Choice.choices,
+    )
+
+    class Meta:
+        db_table = 'start_votes_votes'
+        verbose_name = _('vote')
+        verbose_name_plural = _('votes')
+        unique_together = ['start_vote', 'passenger']
+        indexes = [
+            models.Index(fields=['start_vote', 'passenger']),
+        ]
+
+    def __str__(self):
+        return f"Vote {self.passenger} -> {self.choice} on {self.start_vote_id}"

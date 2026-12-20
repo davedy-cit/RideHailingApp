@@ -13,7 +13,7 @@ mysqlclient>=2.2,<3.0
 python-dotenv>=1.0,<2.0
 pyotp>=2.9,<3.0
 qrcode>=7.4,<8.0
-Pillow>=10.0,<11.0
+Pillow>=13.0,<14.0
 
 # Async & Real-time
 channels>=4.1,<5.0

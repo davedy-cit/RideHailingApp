@@ -172,6 +172,37 @@ class DriverDocumentViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(driver=self.request.user)
 
+    @action(detail=True, methods=['post'])
+    def resubmit(self, request, pk=None):
+        """Resubmit a rejected document with a new file (driver side)."""
+        document = self.get_object()
+
+        if document.status != DriverDocument.DocumentStatus.REJECTED:
+            return Response(
+                {'success': False, 'error': 'Only rejected documents can be resubmitted'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        file = request.FILES.get('file')
+        if not file:
+            return Response(
+                {'success': False, 'error': 'File is required for resubmission'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        notes = request.data.get('notes', '')
+
+        service = DocumentService()
+        result = service.resubmit_document(
+            document_id=str(document.id),
+            file=file,
+            notes=notes
+        )
+
+        if result.get('success'):
+            return Response(result)
+        return Response(result, status=status.HTTP_400_BAD_REQUEST)
+
 
 class VehicleInspectionViewSet(viewsets.ModelViewSet):
     """
@@ -296,12 +327,28 @@ class LGUAccreditationViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def pending(self, request):
         """List pending accreditation applications."""
-        queryset = self.get_queryset().filter(
-            accreditation_status__in=[
-                DriverAccreditation.AccreditationStatus.PENDING,
-                DriverAccreditation.AccreditationStatus.DOCUMENT_REVIEW
-            ]
-        )
+        queryset = self.get_queryset()
+
+        # Status filter: if provided, filter by that status; otherwise show
+        # all applications regardless of status (e.g. "All Statuses" filter).
+        status = request.query_params.get('status')
+        if status:
+            queryset = queryset.filter(accreditation_status=status)
+
+        # Search filter across driver full name, phone, and badge number.
+        search = request.query_params.get('search')
+        if search:
+            queryset = queryset.filter(
+                Q(driver__full_name__icontains=search)
+                | Q(driver__phone__icontains=search)
+                | Q(badge_number__icontains=search)
+            )
+
+        # Ordering.
+        ordering = request.query_params.get('ordering')
+        if ordering:
+            queryset = queryset.order_by(ordering)
+
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = self.get_serializer(page, many=True)
@@ -391,18 +438,15 @@ class LGUDocumentViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        # Admin/staff see all pending documents
+        # Admin/staff see all documents (pending, approved, rejected)
         if user.is_staff or user.is_superuser:
-            queryset = DriverDocument.objects.filter(
-                status=DriverDocument.DocumentStatus.PENDING
-            ).select_related('driver', 'reviewed_by', 'driver__accreditation', 'driver__accreditation__lgu_unit')
+            queryset = DriverDocument.objects.all().select_related('driver', 'reviewed_by', 'driver__accreditation', 'driver__accreditation__lgu_unit')
         else:
-            # LGU officers see documents for applications in their LGU unit
+            # LGU officers see all documents for applications in their LGU unit
             if hasattr(user, 'lgu_officer_profile') and user.lgu_officer_profile.is_active:
                 lgu_unit = user.lgu_officer_profile.lgu_unit
                 if lgu_unit:
                     queryset = DriverDocument.objects.filter(
-                        status=DriverDocument.DocumentStatus.PENDING,
                         driver__accreditation__lgu_unit=lgu_unit
                     ).select_related('driver', 'reviewed_by', 'driver__accreditation', 'driver__accreditation__lgu_unit')
                 else:
@@ -532,7 +576,7 @@ def test_create_lgu_officer_profile(request):
     from drivers.models import LGUUnit, LGUOfficerProfile
 
     try:
-        user = User.objects.get(user_id=user_id)
+        user = User.objects.get(id=user_id)
     except User.DoesNotExist:
         return Response(
             {'error': 'User not found'},
@@ -561,7 +605,7 @@ def test_create_lgu_officer_profile(request):
         'success': True,
         'created': created,
         'profile_id': str(profile.id),
-        'user_id': str(user.user_id),
+        'user_id': str(user.id),
         'lgu_unit_code': lgu_unit.code
     }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
@@ -595,7 +639,7 @@ def test_promote_to_staff(request):
     from accounts.models import User
 
     try:
-        user = User.objects.get(user_id=user_id)
+        user = User.objects.get(id=user_id)
     except User.DoesNotExist:
         return Response(
             {'error': 'User not found'},

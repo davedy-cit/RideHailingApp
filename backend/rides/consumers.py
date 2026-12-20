@@ -6,6 +6,7 @@ import logging
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from django.utils import timezone
+from rides.models import Ride, PakyawanGroup
 
 logger = logging.getLogger('rides.websocket')
 
@@ -20,6 +21,8 @@ class RideTrackingConsumer(AsyncWebsocketConsumer):
     - driver_location: Driver sends GPS location updates
     - status_changed: Ride status changes broadcast to all participants
     - sos_triggered: SOS emergency alert broadcast
+    - start_vote_opened: Driver opens a start vote broadcast
+    - start_vote_updated: Passenger vote on start vote broadcast
     """
 
     async def connect(self):
@@ -73,6 +76,8 @@ class RideTrackingConsumer(AsyncWebsocketConsumer):
             await self.handle_status_changed(data)
         elif event_type == 'sos_triggered':
             await self.handle_sos_triggered(data)
+        elif event_type == 'ride.declined':
+            await self.handle_ride_declined(data)
         else:
             logger.warning(f"WebSocket receive: unknown event type '{event_type}' from ride {self.ride_id}")
             await self.send(text_data=json.dumps({
@@ -142,6 +147,31 @@ class RideTrackingConsumer(AsyncWebsocketConsumer):
             }
         )
 
+    async def handle_ride_declined(self, data):
+        """Handle driver decline broadcast for Pakyawan groups."""
+        group_id = data.get('group_id')
+        driver_id = data.get('driver_id')
+        driver_name = data.get('driver_name')
+
+        if not group_id:
+            await self.send(text_data=json.dumps({
+                'type': 'error',
+                'message': 'Missing group_id',
+            }))
+            return
+
+        await self.channel_layer.group_send(
+            self.ride_group_name,
+            {
+                'type': 'ride.declined',
+                'ride_id': self.ride_id,
+                'group_id': group_id,
+                'driver_id': driver_id,
+                'driver_name': driver_name,
+                'timestamp': timezone.now().isoformat(),
+            }
+        )
+
     # Group message handlers (receive from channel layer)
 
     async def ride_driver_location(self, event):
@@ -173,11 +203,59 @@ class RideTrackingConsumer(AsyncWebsocketConsumer):
             'timestamp': event.get('timestamp'),
         }))
 
+    async def ride_declined(self, event):
+        """Send ride declined event to WebSocket client."""
+        await self.send(text_data=json.dumps({
+            'type': 'ride_declined',
+            'ride_id': event['ride_id'],
+            'group_id': event['group_id'],
+            'driver_id': event.get('driver_id'),
+            'driver_name': event.get('driver_name'),
+            'timestamp': event.get('timestamp'),
+        }))
+
+    async def pakyawan_passenger_joined(self, event):
+        """Send pakyawan passenger joined event to WebSocket client."""
+        await self.send(text_data=json.dumps({
+            'type': 'pakyawan.passenger_joined',
+            'ride_id': event['ride_id'],
+            'group_id': event['group_id'],
+            'passenger_id': event['passenger_id'],
+            'passenger_name': event['passenger_name'],
+            'matched_seats': event['matched_seats'],
+            'share_amount': event['share_amount'],
+            'timestamp': event['timestamp'],
+        }))
+
+    async def start_vote_opened(self, event):
+        """Send start vote opened event to WebSocket client."""
+        await self.send(text_data=json.dumps({
+            'type': 'start_vote_opened',
+            'ride_id': event['ride_id'],
+            'group_id': event['group_id'],
+            'start_vote_id': event['start_vote_id'],
+            'timer_seconds': event['timer_seconds'],
+            'expires_at': event['expires_at'],
+            'timestamp': event['timestamp'],
+        }))
+
+    async def start_vote_updated(self, event):
+        """Send start vote updated event to WebSocket client."""
+        await self.send(text_data=json.dumps({
+            'type': 'start_vote_updated',
+            'ride_id': event['ride_id'],
+            'group_id': event['group_id'],
+            'start_vote_id': event['start_vote_id'],
+            'passenger_id': event['passenger_id'],
+            'passenger_name': event['passenger_name'],
+            'choice': event['choice'],
+            'timestamp': event['timestamp'],
+        }))
+
     # Database helpers
 
     @database_sync_to_async
     def get_ride(self):
-        from rides.models import Ride
         try:
             return Ride.objects.get(id=self.ride_id)
         except Ride.DoesNotExist:
@@ -186,4 +264,13 @@ class RideTrackingConsumer(AsyncWebsocketConsumer):
     @database_sync_to_async
     def is_participant(self, ride):
         user = self.scope['user']
-        return user.is_authenticated and (user == ride.passenger or user == ride.driver)
+        if not user.is_authenticated:
+            return False
+        # Ride owner (passenger) and assigned driver are participants
+        if user == ride.passenger or user == ride.driver:
+            return True
+        # Pakyawan share-ride group members are also ride participants
+        try:
+            return ride.pakyawan_group.fare_shares.filter(passenger=user).exists()
+        except PakyawanGroup.DoesNotExist:
+            return False

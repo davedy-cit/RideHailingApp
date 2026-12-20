@@ -63,7 +63,7 @@ INSTALLED_APPS = [
     'maps',
     'payments.apps.PaymentsConfig',
     'safety',
-    'analytics',
+    'analytics.apps.AnalyticsConfig',
 ]
 
 MIDDLEWARE = [
@@ -236,12 +236,11 @@ SPECTACULAR_SETTINGS = {
 }
 
 # Channels (WebSocket)
+# Using InMemoryChannelLayer for development (no Redis required).
+# For production with multiple workers, switch back to channels_redis.core.RedisChannelLayer.
 CHANNEL_LAYERS = {
     'default': {
-        'BACKEND': 'channels_redis.core.RedisChannelLayer',
-        'CONFIG': {
-            'hosts': [(os.getenv('REDIS_HOST', 'localhost'), int(os.getenv('REDIS_PORT', '6379')))],
-        },
+        'BACKEND': 'channels.layers.InMemoryChannelLayer',
     },
 }
 
@@ -320,6 +319,11 @@ MAX_DRIVER_REQUESTS = 5
 
 # Surge/Bagyo Mode
 SURGE_MAX_MULTIPLIER = 3.0
+
+# PAGASA Weather API (Philippine Atmospheric, Geophysical and Astronomical Services Administration)
+PAGASA_API_KEY = os.getenv('PAGASA_API_KEY', '')
+PAGASA_API_BASE_URL = os.getenv('PAGASA_API_BASE_URL', 'https://pagasa.dost.gov.ph/api')
+PAGASA_FETCH_INTERVAL_MINUTES = int(os.getenv('PAGASA_FETCH_INTERVAL_MINUTES', '15'))
 
 # Logging
 LOGGING = {

@@ -30,9 +30,18 @@ urlpatterns = [
     path('pakyawan/groups/', PakyawanGroupViewSet.as_view({'get': 'list', 'post': 'create_group'}), name='passenger-pakyawan-groups'),
     path('pakyawan/groups/<uuid:pk>/', PakyawanGroupViewSet.as_view({'get': 'retrieve'}), name='passenger-pakyawan-group-detail'),
     path('pakyawan/groups/<uuid:pk>/join/', PakyawanGroupViewSet.as_view({'post': 'join'}), name='passenger-pakyawan-join'),
+    path('pakyawan/groups/<uuid:pk>/fare-shares/', PakyawanGroupViewSet.as_view({'get': 'fare_shares'}), name='passenger-pakyawan-fare-shares'),
     path('pakyawan/groups/<uuid:pk>/match-driver/', PakyawanGroupViewSet.as_view({'post': 'match_driver'}), name='passenger-pakyawan-match-driver'),
+    path('pakyawan/groups/<uuid:pk>/decline/', PakyawanGroupViewSet.as_view({'post': 'decline'}), name='passenger-pakyawan-decline'),
+    path('pakyawan/groups/<uuid:pk>/pay-share/', PakyawanGroupViewSet.as_view({'post': 'pay_share'}), name='passenger-pakyawan-pay-share'),
     path('pakyawan/groups/<uuid:pk>/start/', PakyawanGroupViewSet.as_view({'post': 'start'}), name='passenger-pakyawan-start'),
+    path('pakyawan/groups/<uuid:pk>/ask-start/', PakyawanGroupViewSet.as_view({'post': 'ask_start'}), name='passenger-pakyawan-ask-start'),
+    path('pakyawan/groups/<uuid:pk>/vote-start/', PakyawanGroupViewSet.as_view({'post': 'vote_start'}), name='passenger-pakyawan-vote-start'),
+    path('pakyawan/groups/<uuid:pk>/force-start/', PakyawanGroupViewSet.as_view({'post': 'force_start'}), name='passenger-pakyawan-force-start'),
     path('pakyawan/groups/<uuid:pk>/complete/', PakyawanGroupViewSet.as_view({'post': 'complete'}), name='passenger-pakyawan-complete'),
+    path('pakyawan/groups/<uuid:pk>/leave/', PakyawanGroupViewSet.as_view({'post': 'leave_group'}), name='passenger-pakyawan-leave'),
+    path('pakyawan/groups/<uuid:pk>/cancel/', PakyawanGroupViewSet.as_view({'post': 'cancel_group'}), name='passenger-pakyawan-cancel'),
+    path('pakyawan/groups/<uuid:pk>/transfer-ownership/', PakyawanGroupViewSet.as_view({'post': 'transfer_ownership'}), name='passenger-pakyawan-transfer-ownership'),
 
     # History
     path('history/', PassengerHistoryViewSet.as_view({'get': 'list'}), name='passenger-history'),

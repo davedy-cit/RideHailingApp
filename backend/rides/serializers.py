@@ -9,9 +9,10 @@ Following SOLID principles:
 
 from rest_framework import serializers
 from decimal import Decimal
+from django.db.models import Count
 
-from .models import RideMode, Location, Ride, RideLeg, PakyawanGroup, FareShare
-from accounts.models import User
+from .models import RideMode, Location, Ride, RideLeg, PakyawanGroup, FareShare, StartVote, Vote
+from accounts.models import User, Driver
 
 
 # ==================== Ride Mode Serializer ====================
@@ -28,6 +29,7 @@ class RideModeSerializer(serializers.ModelSerializer):
             'per_km_rate',
             'seat_capacity',
             'is_shared',
+            'category',
             'booking_fee',
             'is_active',
             'display_order',
@@ -188,6 +190,14 @@ class RideCreateSerializer(serializers.Serializer):
                 'dropoff_lat': 'Pickup and dropoff locations must be different.'
             })
 
+        # A shared ride can only be booked on a shared ride mode
+        mode = data.get('mode_code')
+        is_shared = data.get('is_shared', False)
+        if is_shared and mode is not None and not mode.is_shared:
+            raise serializers.ValidationError({
+                'is_shared': 'This ride mode does not support shared rides.'
+            })
+
         return data
 
 
@@ -198,12 +208,18 @@ class RideSerializer(serializers.ModelSerializer):
 
     passenger_name = serializers.CharField(source='passenger.full_name', read_only=True)
     driver_name = serializers.CharField(source='driver.full_name', read_only=True, default=None)
+    driver_phone = serializers.CharField(source='driver.phone', read_only=True, default=None)
+    driver_license_number = serializers.SerializerMethodField(read_only=True, default=None)
+    driver_badge_number = serializers.SerializerMethodField(read_only=True, default=None)
+    driver_franchise_number = serializers.SerializerMethodField(read_only=True, default=None)
     cancelled_by_name = serializers.CharField(source='cancelled_by.full_name', read_only=True, default=None)
     mode = RideModeSerializer(read_only=True)
     pickup_location = LocationSerializer(read_only=True)
     dropoff_location = LocationSerializer(read_only=True)
     legs = RideLegSerializer(many=True, read_only=True)
     total_fare = serializers.SerializerMethodField()
+    is_shared = serializers.BooleanField(read_only=True)
+    pakyawan_group_id = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = Ride
@@ -213,12 +229,18 @@ class RideSerializer(serializers.ModelSerializer):
             'passenger_name',
             'driver',
             'driver_name',
+            'driver_phone',
+            'driver_license_number',
+            'driver_badge_number',
+            'driver_franchise_number',
             'cancelled_by_name',
             'vehicle',
             'mode',
             'pickup_location',
             'dropoff_location',
             'status',
+            'is_shared',
+            'pakyawan_group_id',
             'is_trip_chain',
             'leg_count',
             'fare_estimate',
@@ -249,6 +271,45 @@ class RideSerializer(serializers.ModelSerializer):
         if obj.final_fare:
             return obj.final_fare
         return obj.calculate_total_fare()
+
+    def get_pakyawan_group_id(self, obj):
+        """Return the Pakyawan group ID if this ride belongs to one."""
+        try:
+            return str(obj.pakyawan_group.id)
+        except PakyawanGroup.DoesNotExist:
+            return None
+
+    def get_driver_license_number(self, obj) -> str | None:
+        """Return the driver's license number from the driver profile."""
+        if not obj.driver:
+            return None
+        try:
+            return obj.driver.driver_profile.license_number or None
+        except Driver.DoesNotExist:
+            return None
+
+    def get_driver_badge_number(self, obj) -> str | None:
+        """Return the driver's accreditation badge number."""
+        if not obj.driver:
+            return None
+        try:
+            accreditation = obj.driver.accreditation
+            return accreditation.badge_number or None
+        except Exception:
+            return None
+
+    def get_driver_franchise_number(self, obj) -> str | None:
+        """Return the driver's active franchise number from their primary vehicle."""
+        if not obj.driver:
+            return None
+        try:
+            vehicle = obj.driver.vehicles.filter(status='active').first()
+            if not vehicle:
+                return None
+            franchise = vehicle.franchises.filter(status='active').first()
+            return franchise.franchise_number if franchise else None
+        except Exception:
+            return None
 
 
 # ==================== Ride List Serializer ====================
@@ -285,21 +346,52 @@ class PakyawanGroupSerializer(serializers.ModelSerializer):
     """Serializer for Pakyawan share-ride groups."""
 
     group_status_display = serializers.CharField(source='get_group_status_display', read_only=True)
+    is_owner = serializers.SerializerMethodField(read_only=True)
+    owner = serializers.SerializerMethodField(read_only=True)
+    start_vote = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = PakyawanGroup
         fields = [
             'id',
             'ride',
+            'owner',
             'direction',
             'max_seats',
             'matched_seats',
             'group_status',
             'group_status_display',
+            'is_seeded',
+            'is_owner',
+            'start_vote',
             'created_at',
             'updated_at',
         ]
-        read_only_fields = ['id', 'matched_seats', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'owner', 'matched_seats', 'is_seeded', 'created_at', 'updated_at']
+
+    def get_is_owner(self, obj) -> bool:
+        """Check if the requesting user is the group owner."""
+        request = self.context.get('request')
+        if request and hasattr(request, 'user'):
+            return obj.owner_id == request.user.id
+        return False
+
+    def get_owner(self, obj) -> dict | None:
+        """Return basic info about the group owner."""
+        if not obj.owner_id:
+            return None
+        return {
+            'id': str(obj.owner_id),
+            'full_name': getattr(obj.owner, 'full_name', ''),
+            'phone': str(getattr(obj.owner, 'phone', '')),
+        }
+
+    def get_start_vote(self, obj) -> dict | None:
+        """Return the latest start vote for this group, if any."""
+        latest = obj.start_votes.order_by('-created_at').first()
+        if latest:
+            return StartVoteSerializer(latest, context=self.context).data
+        return None
 
 
 # ==================== Fare Share Serializer ====================
@@ -319,7 +411,12 @@ class FareShareSerializer(serializers.ModelSerializer):
             'group',
             'passenger_count',
             'share_amount',
+            'base_fare_share',
+            'distance_fare_share',
+            'booking_fee_amount',
+            'surge_amount',
             'is_paid',
+            'accepted',
             'paid_at',
             'created_at',
             'updated_at',
@@ -350,5 +447,60 @@ class RideCancelSerializer(serializers.Serializer):
 class RideRateSerializer(serializers.Serializer):
     """Serializer for rating a completed ride."""
 
+    ride_id = serializers.UUIDField(required=False)
     rating = serializers.IntegerField(min_value=1, max_value=5, required=True)
     comment = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+    rating_type = serializers.ChoiceField(
+        choices=['driver', 'passenger', 'ride'],
+        default='driver',
+        required=False,
+    )
+
+
+# ==================== Start Vote Serializers ====================
+
+class StartVoteSerializer(serializers.ModelSerializer):
+    """Serializer for StartVote model."""
+
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    accept_count = serializers.SerializerMethodField(read_only=True)
+    decline_count = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = StartVote
+        fields = [
+            'id',
+            'group',
+            'status',
+            'status_display',
+            'timer_seconds',
+            'extensions_used',
+            'max_extensions',
+            'expires_at',
+            'accept_count',
+            'decline_count',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'status', 'extensions_used', 'created_at', 'updated_at']
+
+    def get_accept_count(self, obj) -> int:
+        return obj.votes.filter(choice=Vote.Choice.ACCEPT).count()
+
+    def get_decline_count(self, obj) -> int:
+        return obj.votes.filter(choice=Vote.Choice.DECLINE).count()
+
+
+class VoteSerializer(serializers.ModelSerializer):
+    """Serializer for a single Vote."""
+
+    class Meta:
+        model = Vote
+        fields = [
+            'id',
+            'start_vote',
+            'passenger',
+            'choice',
+            'created_at',
+        ]
+        read_only_fields = ['id', 'passenger', 'created_at']
