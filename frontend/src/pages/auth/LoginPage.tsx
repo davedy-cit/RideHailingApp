@@ -29,6 +29,8 @@ export const LoginPage: React.FC = () => {
   // Determine redirect path based on user role after login
   const getRedirectPath = (userRole: string | undefined): string => {
     switch (userRole) {
+      case 'admin':
+        return '/admin/dashboard';
       case 'lgu_officer':
         return '/lgu/dashboard';
       case 'driver':
@@ -277,8 +279,8 @@ export const LoginPage: React.FC = () => {
                 <p className="text-gray-500">09171234567</p>
               </div>
               <div className="p-2 bg-white rounded text-left">
-                <p className="font-medium text-gray-900">LGU Officer</p>
-                <p className="text-gray-500">09181234567</p>
+                <p className="font-medium text-gray-900">LGU Officer/Admin Account</p>
+                <p className="text-gray-500">09181234567/09170000000</p>
               </div>
               <div className="p-2 bg-white rounded text-left">
                 <p className="font-medium text-gray-900">Passenger</p>
@@ -286,7 +288,7 @@ export const LoginPage: React.FC = () => {
               </div>
               <div className="p-2 bg-white rounded text-left">
                 <p className="font-medium text-gray-900">OTP</p>
-                <p className="text-gray-500">123456</p>
+                <p className="text-gray-500">(See the Networks Tab in the Developer Tools)</p>
               </div>
             </div>
           </div>

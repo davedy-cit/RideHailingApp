@@ -16,6 +16,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { rideApi } from '../../services/rideApi';
 import { pakyawanApi } from '../../services/pakyawanApi';
+import { mapsService, decodePolyline } from '../../services/maps';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Card, CardHeader, CardContent } from '../../components/ui/Card';
@@ -47,6 +48,44 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
   const [isBooking, setIsBooking] = useState(false);
   const [ride, setRide] = useState<Ride | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
+
+  // Route polyline (road-following)
+  const [routePolyline, setRoutePolyline] = useState<LatLng[] | null>(null);
+
+  // Calculate road-following route when both coords are available
+  useEffect(() => {
+    let cancelled = false;
+    const fetchRoute = async () => {
+      if (!pickupCoords || !dropoffCoords) {
+        setRoutePolyline(null);
+        return;
+      }
+      try {
+        const route = await mapsService.calculateRoute(
+          [pickupCoords.lat, pickupCoords.lng],
+          [dropoffCoords.lat, dropoffCoords.lng],
+          'driving'
+        );
+        if (!cancelled && route.polyline) {
+          setRoutePolyline(decodePolyline(route.polyline));
+        } else if (!cancelled) {
+          setRoutePolyline([
+            [pickupCoords.lat, pickupCoords.lng],
+            [dropoffCoords.lat, dropoffCoords.lng],
+          ]);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setRoutePolyline([
+            [pickupCoords.lat, pickupCoords.lng],
+            [dropoffCoords.lat, dropoffCoords.lng],
+          ]);
+        }
+      }
+    };
+    fetchRoute();
+    return () => { cancelled = true; };
+  }, [pickupCoords, dropoffCoords]);
 
   // Pakyawan (share-ride) state
   const [isShared, setIsShared] = useState(false);
@@ -168,10 +207,11 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
       // Navigate to Pakyawan group page for shared rides, otherwise to ride tracking
       if (isShared) {
         // Auto-create Pakyawan group with derived direction and max seats
-        const direction = `${pickupAddress} → ${dropoffAddress}`;
+        const direction = `${pickupAddress} → ${dropoffAddress}`.substring(0, 499);
         const maxSeats = selectedMode?.seat_capacity || 4;
+        let group;
         try {
-          await pakyawanApi.createGroup({
+          group = await pakyawanApi.createGroup({
             ride_id: newRide.id,
             direction,
             max_seats: maxSeats,
@@ -188,7 +228,7 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
             message: groupError.response?.data?.error || 'You can create a Pakyawan group from the Pakyawan page.',
           });
         }
-        navigate(`/passenger/pakyawan?ride_id=${newRide.id}`);
+        navigate(group ? `/passenger/pakyawan/groups/${group.id}` : `/passenger/pakyawan`);
       } else {
         navigate(`/passenger/rides/${newRide.id}`);
       }
@@ -272,6 +312,7 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
                     zoom={15}
                     height="400px"
                     markers={markers}
+                    polylines={routePolyline ? [{ positions: routePolyline }] : undefined}
                   />
                 </CardContent>
               </Card>
@@ -366,8 +407,8 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
         )}
 
         <div className="lg:grid lg:grid-cols-12 gap-8">
-          {/* Map Column - spans 7 columns */}
-          <div className="lg:col-span-7 space-y-6">
+          {/* Map Column - spans 6 columns */}
+          <div className="lg:col-span-6 space-y-6">
             <Card>
               <CardContent className="p-0">
                 <div className="relative">
@@ -377,6 +418,7 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
                     height="500px"
                     markers={markers}
                     interactive={true}
+                    polylines={routePolyline ? [{ positions: routePolyline }] : undefined}
                   />
                   {/* Current Location Button */}
                   {!pickupCoords && currentLocation && (
@@ -393,8 +435,8 @@ export const RideBookingPage: React.FC<RideBookingPageProps> = () => {
             </Card>
           </div>
 
-          {/* Form Column - spans 5 columns */}
-          <div className="lg:col-span-5 space-y-6">
+          {/* Form Column - spans 6 columns */}
+          <div className="lg:col-span-6 space-y-6">
             {/* Pickup & Dropoff Form */}
             <Card>
               <CardHeader title="Trip Details" subtitle="Where are you going?" />

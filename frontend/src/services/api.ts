@@ -358,6 +358,16 @@ export const driverApi = {
     await api.delete(`/driver/documents/${id}/`);
   },
 
+  resubmitDocument: async (id: string, file: File, notes?: string): Promise<DriverDocument> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (notes) formData.append('notes', notes);
+    const response = await api.post(`/driver/documents/${id}/resubmit/`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return response.data;
+  },
+
   // ----- Inspections -----
   listInspections: async (): Promise<PaginatedResponse<VehicleInspection>> => {
     const response = await api.get('/driver/inspections/');
@@ -376,8 +386,26 @@ export const driverApi = {
   },
 
   createFranchise: async (data: Omit<Franchise, 'id' | 'created_at' | 'updated_at' | 'vehicle_plate' | 'lgu_unit_name' | 'is_active' | 'is_expired' | 'days_until_expiry'>): Promise<Franchise> => {
-    const response = await api.post('/driver/franchises/', data);
+    const response = await api.post('/driver/franchises/', data, {
+      headers: {
+        ...(data instanceof FormData && { 'Content-Type': 'multipart/form-data' }),
+      },
+    });
     return response.data;
+  },
+
+  fetchFranchise: async (id: string): Promise<Franchise> => {
+    const response = await api.get(`/driver/franchises/${id}/`);
+    return response.data;
+  },
+
+  updateFranchise: async (id: string, data: Partial<Franchise>): Promise<Franchise> => {
+    const response = await api.put(`/driver/franchises/${id}/`, data);
+    return response.data;
+  },
+
+  deleteFranchise: async (id: string): Promise<void> => {
+    await api.delete(`/driver/franchises/${id}/`);
   },
 
   // ----- Trainings -----

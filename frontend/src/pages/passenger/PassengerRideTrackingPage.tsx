@@ -7,13 +7,14 @@
 // Routes: /passenger/rides/:rideId (protected, passenger only)
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   MapPin, Clock, Phone, User, AlertCircle, CheckCircle,
   X, Car, Star
 } from 'lucide-react';
 import type { Ride, LatLng } from '../../types';
 import { rideApi } from '../../services/rideApi';
+import { mapsService, decodePolyline } from '../../services/maps';
 import { Button } from '../../components/ui/Button';
 import { Card, CardHeader, CardContent } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -27,6 +28,7 @@ interface PassengerRideTrackingPageProps {}
 export const PassengerRideTrackingPage: React.FC<PassengerRideTrackingPageProps> = () => {
   const navigate = useNavigate();
   const { rideId } = useParams<{ rideId: string }>();
+  const [searchParams] = useSearchParams();
   const { showToast } = useToast();
 
   const [ride, setRide] = useState<Ride | null>(null);
@@ -38,19 +40,48 @@ export const PassengerRideTrackingPage: React.FC<PassengerRideTrackingPageProps>
   const [showDriverCancelModal, setShowDriverCancelModal] = useState(false);
   const [rating, setRating] = useState(0);
 
+  // When arriving here after a successful payment, show rating instead of redirecting to payment
+  const fromPayment = searchParams.get('from') === 'payment';
+
   // Map positions
   const [mapDriverPosition, setMapDriverPosition] = useState<LatLng | null>(null);
   const mapPassengerPosition = useMemo<LatLng | null>(() => {
     if (!ride?.pickup_location) return null;
-    return [ride.pickup_location.latitude, ride.pickup_location.longitude];
+    return [parseFloat(ride.pickup_location.latitude), parseFloat(ride.pickup_location.longitude)];
   }, [ride]);
   const mapDropoffPosition = useMemo<LatLng | null>(() => {
     if (!ride?.dropoff_location) return null;
-    return [ride.dropoff_location.latitude, ride.dropoff_location.longitude];
+    return [parseFloat(ride.dropoff_location.latitude), parseFloat(ride.dropoff_location.longitude)];
   }, [ride]);
-  const mapRoutePolyline = useMemo<LatLng[] | null>(() => {
-    if (!mapPassengerPosition || !mapDropoffPosition) return null;
-    return [mapPassengerPosition, mapDropoffPosition];
+  const [mapRoutePolyline, setMapRoutePolyline] = useState<LatLng[] | null>(null);
+
+  // Calculate road-following route when pickup/dropoff are available
+  useEffect(() => {
+    let cancelled = false;
+    const fetchRoute = async () => {
+      if (!mapPassengerPosition || !mapDropoffPosition) {
+        setMapRoutePolyline(null);
+        return;
+      }
+      try {
+        const route = await mapsService.calculateRoute(
+          mapPassengerPosition,
+          mapDropoffPosition,
+          'driving'
+        );
+        if (!cancelled && route.polyline) {
+          setMapRoutePolyline(decodePolyline(route.polyline));
+        } else if (!cancelled) {
+          setMapRoutePolyline([mapPassengerPosition, mapDropoffPosition]);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setMapRoutePolyline([mapPassengerPosition, mapDropoffPosition]);
+        }
+      }
+    };
+    fetchRoute();
+    return () => { cancelled = true; };
   }, [mapPassengerPosition, mapDropoffPosition]);
 
   // Load ride details
@@ -80,50 +111,115 @@ export const PassengerRideTrackingPage: React.FC<PassengerRideTrackingPageProps>
 
     // WebSocket connection for real-time ride status updates
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.host;
     const token = localStorage.getItem('access_token');
+    // Connect directly to the backend on port 8000 in development to bypass the
+    // Vite dev-server WebSocket proxy, which can be unreliable for WS upgrades.
+    // In production both frontend and backend share the same origin, so use
+    // window.location.host (relative resolution) so the URL works on any domain.
+    const isDev = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    const wsHost = isDev ? 'localhost:8000' : window.location.host;
     const wsUrl = token
-      ? `${protocol}//${host}/ws/ride/${rideId}/?token=${token}`
-      : `${protocol}//${host}/ws/ride/${rideId}/`;
-    const ws = new WebSocket(wsUrl);
+      ? `${protocol}//${wsHost}/ws/ride/${rideId}/?token=${token}`
+      : `${protocol}//${wsHost}/ws/ride/${rideId}/`;
+    let ws: WebSocket | null = null;
+    let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempts = 0;
+    const maxReconnectAttempts = 10;
     let isMounted = true;
 
-    ws.onopen = () => {
-      console.log(`[PassengerRideTrackingPage] WebSocket connected: ride ${rideId}`);
-    };
-
-    ws.onmessage = (event) => {
+    const connect = () => {
       if (!isMounted) return;
-      try {
-        const data = JSON.parse(event.data);
+      ws = new WebSocket(wsUrl);
 
-        if (data.type === 'status_changed') {
-          console.log(`[PassengerRideTrackingPage] Status changed: ${data.status}, reloading ride`);
-          loadRide();
+      ws.onopen = () => {
+        console.log(`[PassengerRideTrackingPage] WebSocket connected: ride ${rideId}`);
+        reconnectAttempts = 0;
+      };
+
+      ws.onmessage = (event) => {
+        if (!isMounted) return;
+        try {
+          const data = JSON.parse(event.data);
+
+          if (data.type === 'status_changed') {
+            console.log(`[PassengerRideTrackingPage] Status changed: ${data.status}, reloading ride`);
+            loadRide();
+            // When the driver ends the trip, redirect the passenger to the payment page
+            if (data.status === 'completed' && !fromPayment) {
+              navigate(`/passenger/payment/${rideId}`);
+            }
+          }
+
+          if (data.type === 'driver_location') {
+            setMapDriverPosition([parseFloat(data.lat), parseFloat(data.lng)]);
+          }
+
+          if (data.type === 'sos_triggered') {
+            console.warn(`[PassengerRideTrackingPage] SOS alert received: ${data.alert_id}`);
+            showToast({ type: 'error', title: 'Emergency Alert', message: 'The driver has triggered an SOS alert.' });
+          }
+        } catch (err) {
+          console.error('[PassengerRideTrackingPage] Failed to parse WebSocket message:', err);
         }
+      };
 
-        if (data.type === 'sos_triggered') {
-          console.warn(`[PassengerRideTrackingPage] SOS alert received: ${data.alert_id}`);
-          showToast({ type: 'error', title: 'Emergency Alert', message: 'The driver has triggered an SOS alert.' });
+      ws.onclose = () => {
+        console.log(`[PassengerRideTrackingPage] WebSocket disconnected: ride ${rideId}`);
+        if (isMounted && reconnectAttempts < maxReconnectAttempts) {
+          reconnectAttempts++;
+          const delay = Math.min(1000 * 2 ** (reconnectAttempts - 1), 30000);
+          console.log(`[PassengerRideTrackingPage] Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${maxReconnectAttempts})`);
+          if (reconnectTimeout) clearTimeout(reconnectTimeout);
+          reconnectTimeout = setTimeout(connect, delay);
         }
-      } catch (err) {
-        console.error('[PassengerRideTrackingPage] Failed to parse WebSocket message:', err);
-      }
+      };
+
+      ws.onerror = (err) => {
+        console.error('[PassengerRideTrackingPage] WebSocket error:', err);
+        if (isMounted && reconnectAttempts < maxReconnectAttempts) {
+          reconnectAttempts++;
+          const delay = Math.min(1000 * 2 ** (reconnectAttempts - 1), 30000);
+          console.log(`[PassengerRideTrackingPage] Reconnecting after error in ${delay}ms (attempt ${reconnectAttempts}/${maxReconnectAttempts})`);
+          if (reconnectTimeout) clearTimeout(reconnectTimeout);
+          reconnectTimeout = setTimeout(connect, delay);
+        }
+      };
     };
 
-    ws.onclose = () => {
-      console.log(`[PassengerRideTrackingPage] WebSocket disconnected: ride ${rideId}`);
-    };
-
-    ws.onerror = (err) => {
-      console.error('[PassengerRideTrackingPage] WebSocket error:', err);
-    };
+    connect();
 
     return () => {
       isMounted = false;
-      ws.close();
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      if (ws) ws.close();
     };
-  }, [loadRide, rideId, showToast]);
+  }, [loadRide, rideId, showToast, fromPayment]);
+
+  // Poll for status updates as fallback when WebSocket is unavailable
+  // Only re-renders when status actually changes to avoid defeating animations (e.g. driver marker)
+  useEffect(() => {
+    if (!ride || ride.status === 'completed' || ride.status === 'cancelled') return;
+
+    const interval = setInterval(async () => {
+      try {
+        const response = await rideApi.getRide(rideId);
+        if (response.ride.status !== ride.status) {
+          setRide(response.ride);
+        }
+      } catch {
+        // Silently fail on polling errors to avoid noisy toasts
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [ride, rideId]);
+
+  // Redirect to payment when the ride is already completed (e.g. page refresh after trip end)
+  useEffect(() => {
+    if (ride && ride.status === 'completed' && !fromPayment) {
+      navigate(`/passenger/payment/${ride.id}`);
+    }
+  }, [ride, navigate, fromPayment]);
 
   const handleCancelRide = async () => {
     if (!rideId) return;
@@ -187,9 +283,10 @@ export const PassengerRideTrackingPage: React.FC<PassengerRideTrackingPageProps>
     );
   }
 
-  const isCompleted = ride.status === 'completed';
+  const isCompleted = ride.status === 'completed' && fromPayment;
   const passengerName = ride.passenger_name || 'Passenger';
   const driverName = ride.driver_name || 'Driver';
+  const driverPhone = ride.driver_phone || '';
   const fare = parseFloat(ride.fare_estimate || '0');
   const eta = ride.legs?.[0]?.eta_minutes || 0;
 
@@ -226,6 +323,8 @@ export const PassengerRideTrackingPage: React.FC<PassengerRideTrackingPageProps>
                 dropoffPosition={mapDropoffPosition}
                 routePolyline={mapRoutePolyline}
                 height="400px"
+                rideStatus={ride.status}
+                etaMinutes={eta}
               />
             </CardContent>
           </Card>
@@ -243,7 +342,7 @@ export const PassengerRideTrackingPage: React.FC<PassengerRideTrackingPageProps>
                     <p className="text-sm text-gray-500">{ride.mode.mode_name}</p>
                   </div>
                   <Badge
-                    variant={isCompleted ? 'success' : 'secondary'}
+                    variant={isCompleted ? 'success' : 'info'}
                     size="sm"
                   >
                     {ride.status.replace('_', ' ')}
@@ -284,7 +383,18 @@ export const PassengerRideTrackingPage: React.FC<PassengerRideTrackingPageProps>
                   </div>
                   <div className="flex-1">
                     <p className="font-medium text-gray-900">{driverName}</p>
-                    <p className="text-sm text-gray-500">Driver</p>
+                    <p className="text-sm text-gray-500">
+                      {driverPhone ? `Driver • ${driverPhone}` : 'Driver'}
+                    </p>
+                    {[
+                      'matched',
+                      'driver_en_route',
+                      'ongoing',
+                    ].includes(ride.status) && (
+                      <p className="text-xs text-green-600 font-medium mt-1">
+                        Driver accepted this ride
+                      </p>
+                    )}
                   </div>
                 </div>
               </CardContent>

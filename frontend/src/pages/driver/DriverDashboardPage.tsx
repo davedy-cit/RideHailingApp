@@ -5,13 +5,15 @@ import {
   Car, Shield, Wallet, Clock, CreditCard, Users,
   LogOut, Settings, ChevronRight,
   TrendingUp,
-  FileText, AlertTriangle, MapPin, Phone, CheckCircle, X
+  FileText, AlertTriangle, MapPin, Phone, CheckCircle, X, Truck, BarChart3
 } from 'lucide-react';
 import type { DriverProfile, Vehicle, BadgeData, Ride } from '../../types';
 import { driverApi, authApi } from '../../services/api';
 import { rideApi } from '../../services/rideApi';
+import { driverReportsApi } from '../../services/analyticsApi';
 import { VehicleCard } from '../../components/driver/VehicleCard';
 import { AccreditationBadge, MiniAccreditationBadge } from '../../components/driver/AccreditationBadge';
+import { documentTypeConfig } from '../../components/driver/DocumentUploader';
 import { Button } from '../../components/ui/Button';
 import { Card, CardHeader, CardContent } from '../../components/ui/Card';
 import { Badge, StatusBadge } from '../../components/ui/Badge';
@@ -43,11 +45,12 @@ export const DriverDashboardPage: React.FC = () => {
   const [showRideRequestModal, setShowRideRequestModal] = useState(false);
   const [pollInterval, setPollInterval] = useState<ReturnType<typeof setInterval> | null>(null);
 
-  // Track declined ride IDs to prevent them from reappearing in the polling loop
-  const declinedRideIdsRef = useRef<Set<string>>(new Set());
 
   // Active ride state
   const [activeRide, setActiveRide] = useState<Ride | null>(null);
+
+  // Today's earnings state
+  const [todayEarnings, setTodayEarnings] = useState<string>('0.00');
 
   // Load profile on mount
   const loadProfile = useCallback(async () => {
@@ -90,10 +93,26 @@ export const DriverDashboardPage: React.FC = () => {
     }
   }, []);
 
+  // Fetch today's earnings for the earnings preview card
+  const fetchTodayEarnings = useCallback(async () => {
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const data = await driverReportsApi.getEarningsSummary({
+        start_date: today,
+        end_date: today,
+      });
+      setTodayEarnings(data.net_earnings || '0.00');
+    } catch (error) {
+      // Silently ignore — earnings may not be available yet
+      setTodayEarnings('0.00');
+    }
+  }, []);
+
   useEffect(() => {
     loadProfile();
     loadActiveRide();
-  }, [loadProfile, loadActiveRide]);
+    fetchTodayEarnings();
+  }, [loadProfile, loadActiveRide, fetchTodayEarnings]);
 
   // Poll for ride requests when driver is online
   useEffect(() => {
@@ -109,9 +128,6 @@ export const DriverDashboardPage: React.FC = () => {
       try {
         const response = await rideApi.listRideRequests();
         let requests = response.requests || [];
-
-        // Filter out rides the driver has already declined
-        requests = requests.filter(r => !declinedRideIdsRef.current.has(r.id));
 
         // Filter ride requests to match the driver's primary vehicle type
         const primaryVehicleType = profile?.primary_vehicle?.vehicle_type;
@@ -146,11 +162,15 @@ export const DriverDashboardPage: React.FC = () => {
     setRideRequests(prev => prev.filter(r => r.id !== acceptedRide.id));
     loadProfile();
     showToast({ type: 'success', title: 'Ride Accepted', message: 'You are now matched with a passenger.' });
-    navigate(`/driver/rides/${acceptedRide.id}`);
+
+    if (acceptedRide.is_shared && acceptedRide.pakyawan_group_id) {
+      navigate(`/driver/pakyawan/groups/${acceptedRide.pakyawan_group_id}`);
+    } else {
+      navigate(`/driver/rides/${acceptedRide.id}`);
+    }
   }, [showToast, loadProfile, navigate]);
 
   const handleRideDeclined = useCallback((rideId: string) => {
-    declinedRideIdsRef.current.add(rideId);
     setRideRequests(prev => prev.filter(r => r.id !== rideId));
     if (activeRideRequest?.id === rideId) {
       setActiveRideRequest(null);
@@ -159,6 +179,14 @@ export const DriverDashboardPage: React.FC = () => {
   }, [activeRideRequest]);
 
   const handleGoOnline = async () => {
+    // Verified, non-expired drivers can go online normally.
+    // Not-verified or expired drivers are redirected to accreditation
+    // instead of being blocked by a disabled button.
+    if (!accreditation || !accreditation.is_verified || accreditation.is_expired) {
+      navigate(accreditationAction.path);
+      return;
+    }
+
     try {
       await authApi.goOnline();
       setIsOnline(true);
@@ -201,7 +229,7 @@ export const DriverDashboardPage: React.FC = () => {
     try {
       await driverApi.setPrimaryVehicle(vehicleId);
       showToast({ type: 'success', title: 'Primary vehicle updated' });
-      loadProfile();
+      await loadProfile();
     } catch (error) {
       showToast({ type: 'error', title: 'Failed to set primary vehicle' });
     } finally {
@@ -214,7 +242,7 @@ export const DriverDashboardPage: React.FC = () => {
     try {
       await driverApi.deleteVehicle(vehicleId);
       showToast({ type: 'success', title: 'Vehicle deleted' });
-      loadProfile();
+      await loadProfile();
     } catch (error) {
       showToast({ type: 'error', title: 'Failed to delete vehicle' });
     } finally {
@@ -287,6 +315,78 @@ export const DriverDashboardPage: React.FC = () => {
   const documents = profile.documents;
   const trainings = profile.trainings;
 
+  // Determines the accreditation call-to-action shown on the dashboard.
+  // Returns the button label, target path, and visual variant based on the
+  // driver's current accreditation state.
+  const getAccreditationAction = () => {
+    if (!accreditation) {
+      return {
+        label: 'Apply for Accreditation',
+        path: '/driver/registration',
+        variant: 'primary' as const,
+        icon: <Shield className="w-5 h-5" />,
+      };
+    }
+    switch (accreditation.accreditation_status) {
+      case 'pending':
+      case 'document_review':
+        return {
+          label: 'Check Application Status',
+          path: '/driver/accreditation/status',
+          variant: 'outline' as const,
+          icon: <Shield className="w-5 h-5" />,
+        };
+      case 'rejected':
+        return {
+          label: 'Re-apply for Accreditation',
+          path: '/driver/registration',
+          variant: 'primary' as const,
+          icon: <Shield className="w-5 h-5" />,
+        };
+      case 'verified':
+        if (accreditation.is_expired) {
+          return {
+            label: 'Renew Accreditation',
+            path: '/driver/registration',
+            variant: 'primary' as const,
+            icon: <Shield className="w-5 h-5" />,
+          };
+        }
+        return {
+          label: 'View Accreditation Status',
+          path: '/driver/accreditation/status',
+          variant: 'outline' as const,
+          icon: <Shield className="w-5 h-5" />,
+        };
+      default:
+        return {
+          label: 'Accreditation Status',
+          path: '/driver/accreditation/status',
+          variant: 'outline' as const,
+          icon: <Shield className="w-5 h-5" />,
+        };
+    }
+  };
+
+  const accreditationAction = getAccreditationAction();
+
+  // Whether the prominent accreditation CTA banner should be shown.
+  // Verified, non-expired drivers are unaffected — the banner is not
+  // rendered for them.
+  const shouldShowAccreditationBanner =
+    !accreditation ||
+    accreditation.accreditation_status !== 'verified' ||
+    accreditation.is_expired;
+
+  const accreditationBannerSubtitle =
+    accreditation?.accreditation_status === 'verified' && accreditation.is_expired
+      ? 'Your accreditation has expired. Renew to continue accepting rides.'
+      : !accreditation
+        ? 'Apply for accreditation to start accepting rides.'
+        : accreditation.accreditation_status === 'rejected'
+          ? 'Your application was rejected. Re-apply to continue.'
+          : 'Complete your accreditation to go online.';
+
   // Stats
   const expiringDocs = documents.filter(d => d.is_expired || (d.expiry_date && new Date(d.expiry_date) < new Date(Date.now() + 30 * 24 * 60 * 60 * 1000))).length;
   const pendingDocs = documents.filter(d => d.status === 'pending').length;
@@ -314,7 +414,6 @@ export const DriverDashboardPage: React.FC = () => {
                   variant={isOnline ? 'danger' : 'primary'}
                   size="sm"
                   onClick={isOnline ? handleGoOffline : handleGoOnline}
-                  disabled={!accreditation?.is_verified}
                 >
                   {isOnline ? 'Go Offline' : 'Go Online'}
                 </Button>
@@ -358,6 +457,34 @@ export const DriverDashboardPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Accreditation Call-to-Action Banner */}
+        {shouldShowAccreditationBanner && (
+          <div className="mb-8">
+            <Card className="border-amber-200 bg-amber-50">
+              <CardHeader
+                title="Accreditation Action Required"
+                subtitle={accreditationBannerSubtitle}
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => navigate(accreditationAction.path)}
+                  >
+                    {accreditationAction.label}
+                  </Button>
+                }
+              />
+              <CardContent>
+                <p className="text-sm text-amber-800">
+                  Tap below to {accreditationAction.path === '/driver/registration'
+                    ? 'submit your accreditation application'
+                    : 'check your accreditation status'}.
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+        )}
 
         {/* Quick Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
@@ -455,7 +582,8 @@ export const DriverDashboardPage: React.FC = () => {
                   primaryVehicleId={primaryVehicle?.id}
                   onSetPrimary={handleSetPrimaryVehicle}
                   onDelete={handleDeleteVehicle}
-                  isLoading={deletingVehicleId !== null || settingPrimaryVehicleId !== null}
+                  isLoading={(id: string) =>
+                    id === deletingVehicleId || id === settingPrimaryVehicleId}
                 />
               </CardContent>
             </Card>
@@ -491,7 +619,7 @@ export const DriverDashboardPage: React.FC = () => {
                           <div>
                             <p className="font-medium text-gray-900 text-sm">{doc.file_name}</p>
                             <p className="text-xs text-gray-500">
-                              {doc.document_type.replace('_', ' ')} • {(doc.file_size / 1024).toFixed(1)} KB
+                              {documentTypeConfig[doc.document_type as keyof typeof documentTypeConfig]?.label || doc.document_type.replace('_', ' ')} • {(doc.file_size / 1024).toFixed(1)} KB
                             </p>
                           </div>
                         </div>
@@ -516,10 +644,19 @@ export const DriverDashboardPage: React.FC = () => {
               <CardHeader title="Quick Actions" />
               <CardContent>
                 <div className="space-y-3">
-                  <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/accreditation/status')}>
-                    <Shield className="w-5 h-5" />
-                    <span>Accreditation Status</span>
-                  </Button>
+                  {(() => {
+                    const action = getAccreditationAction();
+                    return (
+                      <Button
+                        variant={action.variant}
+                        className="w-full justify-start gap-3"
+                        onClick={() => navigate(action.path)}
+                      >
+                        {action.icon}
+                        <span>{action.label}</span>
+                      </Button>
+                    );
+                  })()}
                   <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/documents')}>
                     <FileText className="w-5 h-5" />
                     <span>Manage Documents</span>
@@ -532,17 +669,25 @@ export const DriverDashboardPage: React.FC = () => {
                     <TrendingUp className="w-5 h-5" />
                     <span>Trainings & Certificates</span>
                   </Button>
+                  <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/franchises')}>
+                    <Truck className="w-5 h-5" />
+                    <span>Franchise Management</span>
+                  </Button>
                   <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/pakyawan')}>
                     <Users className="w-5 h-5" />
                     <span>Pakyawan Groups</span>
                   </Button>
-                  <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/earnings')}>
-                    <Wallet className="w-5 h-5" />
-                    <span>Earnings & Payouts</span>
+                  <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/reports')}>
+                    <BarChart3 className="w-5 h-5" />
+                    <span>Reports</span>
                   </Button>
                   <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/wallet')}>
                     <CreditCard className="w-5 h-5" />
                     <span>Driver Wallet</span>
+                  </Button>
+                  <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/ride-history')}>
+                    <Clock className="w-5 h-5" />
+                    <span>Ride History</span>
                   </Button>
                   <Button variant="outline" className="w-full justify-start gap-3" onClick={() => navigate('/driver/profile')}>
                     <Settings className="w-5 h-5" />
@@ -594,8 +739,10 @@ export const DriverDashboardPage: React.FC = () => {
               />
               <CardContent>
                 <div className="text-center py-4">
-                  <p className="text-3xl font-bold text-gray-900">₱0.00</p>
-                  <p className="text-gray-500 text-sm">Go online to start earning</p>
+                  <p className="text-3xl font-bold text-gray-900">
+                    ₱{parseFloat(todayEarnings).toFixed(2)}
+                  </p>
+                  <p className="text-gray-500 text-sm">Today's earnings</p>
                 </div>
               </CardContent>
             </Card>
@@ -875,8 +1022,8 @@ const VehicleList: React.FC<{
   primaryVehicleId?: string;
   onSetPrimary: (id: string) => void;
   onDelete: (id: string) => void;
-  isLoading?: boolean;
-}> = ({ vehicles, primaryVehicleId, onSetPrimary, onDelete, isLoading = false }) => {
+  isLoading?: (id: string) => boolean;
+}> = ({ vehicles, primaryVehicleId, onSetPrimary, onDelete, isLoading }) => {
   if (vehicles.length === 0) {
     return (
       <div className="text-center py-8">
@@ -897,7 +1044,7 @@ const VehicleList: React.FC<{
           onSetPrimary={onSetPrimary}
           onDelete={onDelete}
           showActions={true}
-          isLoading={isLoading}
+          isLoading={isLoading ? isLoading(vehicle.id) : false}
         />
       ))}
     </div>

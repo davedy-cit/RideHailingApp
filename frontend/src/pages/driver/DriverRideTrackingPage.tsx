@@ -15,8 +15,10 @@ import {
 } from 'lucide-react';
 import type { Ride, LatLng } from '../../types';
 import { rideApi } from '../../services/rideApi';
+import { mapsService, decodePolyline } from '../../services/maps';
 import { Button } from '../../components/ui/Button';
-import { Card, CardHeader, CardContent } from '../../components/ui/Card';
+import { AccreditationCTA } from '../../components/driver/AccreditationCTA';
+import { Card, CardHeader, CardContent, CardFooter } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { ConfirmModal } from '../../components/ui/Modal';
 import { useToast } from '../../contexts/ToastContext';
@@ -36,20 +38,51 @@ export const DriverRideTrackingPage: React.FC<DriverRideTrackingPageProps> = () 
   const [isEnding, setIsEnding] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
-
   // Map positions
   const [mapDriverPosition, setMapDriverPosition] = useState<LatLng | null>(null);
   const mapPassengerPosition = useMemo<LatLng | null>(() => {
     if (!ride?.pickup_location) return null;
-    return [ride.pickup_location.latitude, ride.pickup_location.longitude];
+    return [
+      parseFloat(ride.pickup_location.latitude),
+      parseFloat(ride.pickup_location.longitude),
+    ];
   }, [ride]);
   const mapDropoffPosition = useMemo<LatLng | null>(() => {
     if (!ride?.dropoff_location) return null;
-    return [ride.dropoff_location.latitude, ride.dropoff_location.longitude];
+    return [
+      parseFloat(ride.dropoff_location.latitude),
+      parseFloat(ride.dropoff_location.longitude),
+    ];
   }, [ride]);
-  const mapRoutePolyline = useMemo<LatLng[] | null>(() => {
-    if (!mapPassengerPosition || !mapDropoffPosition) return null;
-    return [mapPassengerPosition, mapDropoffPosition];
+  const [mapRoutePolyline, setMapRoutePolyline] = useState<LatLng[] | null>(null);
+
+  // Calculate road-following route when pickup/dropoff are available
+  useEffect(() => {
+    let cancelled = false;
+    const fetchRoute = async () => {
+      if (!mapPassengerPosition || !mapDropoffPosition) {
+        setMapRoutePolyline(null);
+        return;
+      }
+      try {
+        const route = await mapsService.calculateRoute(
+          mapPassengerPosition,
+          mapDropoffPosition,
+          'driving'
+        );
+        if (!cancelled && route.polyline) {
+          setMapRoutePolyline(decodePolyline(route.polyline));
+        } else if (!cancelled) {
+          setMapRoutePolyline([mapPassengerPosition, mapDropoffPosition]);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setMapRoutePolyline([mapPassengerPosition, mapDropoffPosition]);
+        }
+      }
+    };
+    fetchRoute();
+    return () => { cancelled = true; };
   }, [mapPassengerPosition, mapDropoffPosition]);
 
   // Load ride details
@@ -99,6 +132,10 @@ export const DriverRideTrackingPage: React.FC<DriverRideTrackingPageProps> = () 
           loadRide();
         }
 
+        if (data.type === 'driver_location') {
+          setMapDriverPosition([parseFloat(data.lat), parseFloat(data.lng)]);
+        }
+
         if (data.type === 'sos_triggered') {
           console.warn(`[DriverRideTrackingPage] SOS alert received: ${data.alert_id}`);
         }
@@ -121,6 +158,25 @@ export const DriverRideTrackingPage: React.FC<DriverRideTrackingPageProps> = () 
     };
   }, [loadRide, rideId]);
 
+  // Poll for status updates as fallback when WebSocket is unavailable
+  // Only re-renders when status actually changes to avoid defeating animations (e.g. driver marker)
+  useEffect(() => {
+    if (!ride || ride.status === 'completed' || ride.status === 'cancelled') return;
+
+    const interval = setInterval(async () => {
+      try {
+        const response = await rideApi.getRideRequest(rideId);
+        if (response.request.status !== ride.status) {
+          setRide(response.request);
+        }
+      } catch {
+        // Silently fail on polling errors to avoid noisy toasts
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [ride, rideId]);
+
   const handleStartRide = async () => {
     if (!rideId) return;
     setIsStarting(true);
@@ -142,7 +198,14 @@ export const DriverRideTrackingPage: React.FC<DriverRideTrackingPageProps> = () 
     try {
       await rideApi.endRide(rideId);
       showToast({ type: 'success', title: 'Ride Completed', message: 'Trip completed successfully.' });
-      navigate('/driver/dashboard');
+      await loadRide();
+      // Private ride drivers (car / habal-habal) go to ride history after completion;
+      // other ride modes return to dashboard so the welcome card reloads
+      // the driver profile with updated rating and total_trips.
+      const isPrivateRide =
+        response.ride?.mode?.mode_code === 'car' ||
+        response.ride?.mode?.mode_code === 'habal_habal';
+      navigate(isPrivateRide ? '/driver/ride-history' : '/driver/dashboard');
     } catch (error: any) {
       const errorMessage = error.response?.data?.error?.message || 'Failed to end ride';
       showToast({ type: 'error', title: 'End Failed', message: errorMessage });
@@ -194,6 +257,7 @@ export const DriverRideTrackingPage: React.FC<DriverRideTrackingPageProps> = () 
 
   const isMatched = ride.status === 'matched';
   const isOngoing = ride.status === 'ongoing';
+  const isCompleted = ride.status === 'completed';
   const passengerName = ride.passenger_name || 'Passenger';
   const fare = parseFloat(ride.fare_estimate || '0');
   const eta = ride.legs?.[0]?.eta_minutes || 0;
@@ -213,6 +277,7 @@ export const DriverRideTrackingPage: React.FC<DriverRideTrackingPageProps> = () 
                 <span className={`w-2 h-2 rounded-full ${isOngoing ? 'bg-orange-500' : 'bg-green-500'}`} />
                 {isMatched ? 'Matched' : isOngoing ? 'Ongoing' : ride.status}
               </span>
+              <AccreditationCTA className="ml-2" />
             </div>
           </div>
         </div>
@@ -231,6 +296,8 @@ export const DriverRideTrackingPage: React.FC<DriverRideTrackingPageProps> = () 
                 dropoffPosition={mapDropoffPosition}
                 routePolyline={mapRoutePolyline}
                 height="400px"
+                rideStatus={ride.status}
+                etaMinutes={eta}
               />
             </CardContent>
           </Card>
@@ -359,6 +426,53 @@ export const DriverRideTrackingPage: React.FC<DriverRideTrackingPageProps> = () 
                     Cancel Ride
                   </Button>
                 </CardContent>
+              </Card>
+            )}
+
+            {isCompleted && (
+              <Card>
+                <CardHeader title="Trip Completed" />
+                <CardContent className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-gray-900">Passenger</p>
+                      <p className="text-lg font-bold text-gray-900">{passengerName}</p>
+                    </div>
+                    <Badge variant="success" size="sm">
+                      Completed
+                    </Badge>
+                  </div>
+                  <div className="flex items-center justify-between p-3 bg-green-50 rounded-lg border border-green-100">
+                    <div>
+                      <p className="text-xs font-medium text-gray-500 uppercase">Final Fare</p>
+                      <p className="text-xl font-bold text-gray-900">₱{fare.toFixed(2)}</p>
+                    </div>
+                  </div>
+                  <p className="text-sm text-gray-500">
+                    The passenger will process payment. View your earnings and receipts on the{' '}
+                    <span className="font-medium text-sakay-green">Earnings & Payouts</span> page once payment is confirmed.
+                  </p>
+                </CardContent>
+                <CardFooter>
+                  <div className="flex gap-3">
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      flex={1}
+                      onClick={() => navigate('/driver/dashboard')}
+                    >
+                      Back to Dashboard
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      flex={1}
+                      onClick={() => navigate('/driver/earnings')}
+                    >
+                      View Earnings
+                    </Button>
+                  </div>
+                </CardFooter>
               </Card>
             )}
 

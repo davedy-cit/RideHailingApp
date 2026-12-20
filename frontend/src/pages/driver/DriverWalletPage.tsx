@@ -1,52 +1,51 @@
-// Driver Wallet Page - Feature #6 Step 6.8
-// Main wallet page for drivers with balance display, payout request, payout history, and receipts
+// Driver Earnings & Payout Page - Feature #6 Step 6.8
+// Shows driver's total earnings and allows requesting a payout
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Banknote } from 'lucide-react';
 import { paymentApi } from '../../services/paymentApi';
-import type { Wallet, Payout, Receipt, PayoutStatus } from '../../types';
-import { WalletCard } from '../../components/common/WalletCard';
+import { driverReportsApi } from '../../services/analyticsApi';
+import type { Payout } from '../../types';
 import { Button } from '../../components/ui/Button';
+import { AccreditationCTA } from '../../components/driver/AccreditationCTA';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
-import { Card } from '../../components/ui/Card';
-import { CardHeader } from '../../components/ui/Card';
-import { CardContent } from '../../components/ui/Card';
-import { CardFooter } from '../../components/ui/Card';
+import { Card, CardHeader, CardContent } from '../../components/ui/Card';
 import { useToast } from '../../contexts/ToastContext';
+
+const payoutMethodOptions = [
+  { value: 'bank_transfer', label: 'Bank Transfer' },
+  { value: 'gcash', label: 'GCash' },
+  { value: 'maya', label: 'Maya' },
+];
 
 export const DriverWalletPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const [wallet, setWallet] = useState<Wallet | null>(null);
+
+  // State
+  const [netEarnings, setNetEarnings] = useState<string>('0.00');
   const [payouts, setPayouts] = useState<Payout[]>([]);
-  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [earningsHistory, setEarningsHistory] = useState<{ date: string; net_earnings: string; total_trips: number }[]>([]);
   const [loading, setLoading] = useState(true);
-  const [payoutLoading, setPayoutLoading] = useState(false);
+  const [requestLoading, setRequestLoading] = useState(false);
   const [payoutAmount, setPayoutAmount] = useState('');
-  const [payoutMethod, setPayoutMethod] = useState('gcash');
+  const [payoutMethod, setPayoutMethod] = useState('bank_transfer');
   const [payoutAccount, setPayoutAccount] = useState('');
   const [payoutName, setPayoutName] = useState('');
-  const [periodStart, setPeriodStart] = useState('');
-  const [periodEnd, setPeriodEnd] = useState('');
-  const [payoutError, setPayoutError] = useState<string | null>(null);
-  const [showPayoutModal, setShowPayoutModal] = useState(false);
+  const [requestError, setRequestError] = useState<string | null>(null);
 
-  const payoutMethodOptions = [
-    { value: 'gcash', label: 'GCash' },
-    { value: 'maya', label: 'Maya' },
-    { value: 'bank_transfer', label: 'Bank Transfer' },
-  ];
+  // --- Data Fetching ---
 
-  const fetchWallet = useCallback(async () => {
+  const fetchEarnings = useCallback(async () => {
     try {
-      const data = await paymentApi.getWalletBalance();
-      setWallet(data);
+      const data = await driverReportsApi.getEarningsSummary();
+      setNetEarnings(data.net_earnings);
     } catch (error) {
-      showToast({ type: 'error', title: 'Failed to load wallet balance.' });
+      setNetEarnings('0.00');
     }
-  }, [showToast]);
+  }, []);
 
   const fetchPayouts = useCallback(async () => {
     try {
@@ -57,42 +56,59 @@ export const DriverWalletPage: React.FC = () => {
     }
   }, [showToast]);
 
-  const fetchReceipts = useCallback(async () => {
+  const fetchEarningsHistory = useCallback(async () => {
     try {
-      const data = await paymentApi.listReceipts();
-      setReceipts(data.results || data);
+      const data = await driverReportsApi.getEarningsHistory();
+      setEarningsHistory(data.slice(0, 5).map((e) => ({
+        date: e.date,
+        net_earnings: e.net_earnings,
+        total_trips: e.total_trips,
+      })));
     } catch (error) {
-      showToast({ type: 'error', title: 'Failed to load receipts.' });
+      // Silently ignore — earnings history may not be available yet
     }
-  }, [showToast]);
+  }, []);
+
+  const loadAllData = useCallback(async () => {
+    await Promise.allSettled([fetchEarnings(), fetchPayouts(), fetchEarningsHistory()]);
+  }, [fetchEarnings, fetchPayouts, fetchEarningsHistory]);
 
   useEffect(() => {
-    let mounted = true;
-    async function loadData() {
-      await Promise.allSettled([
-        fetchWallet(),
-        fetchPayouts(),
-        fetchReceipts(),
-      ]);
-      if (mounted) setLoading(false);
-    }
-    loadData();
-    return () => { mounted = false; };
-  }, [fetchWallet, fetchPayouts, fetchReceipts]);
+    loadAllData()
+      .then(() => setLoading(false))
+      .catch(() => setLoading(false));
+  }, [loadAllData]);
+
+  // --- Actions ---
+
+  const formatCurrency = (value: string | number) => {
+    return parseFloat(value as string).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  };
 
   const handleRequestPayout = async (e: React.FormEvent) => {
     e.preventDefault();
+    setRequestError(null);
+
     if (!payoutAmount || parseFloat(payoutAmount) <= 0) {
-      setPayoutError('Please enter a valid amount.');
+      setRequestError('Please enter a valid amount.');
       return;
     }
-    if (!payoutAccount || !payoutName || !periodStart || !periodEnd) {
-      setPayoutError('Please fill in all required fields.');
+
+    const amount = parseFloat(payoutAmount);
+    if (amount > parseFloat(netEarnings)) {
+      setRequestError('Payout amount exceeds your available earnings.');
       return;
     }
-    setPayoutLoading(true);
-    setPayoutError(null);
+
+    setRequestLoading(true);
     try {
+      const now = new Date();
+      const periodStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      const periodEnd = now.toISOString();
+
       await paymentApi.requestPayout({
         amount: payoutAmount,
         payout_method: payoutMethod,
@@ -101,85 +117,81 @@ export const DriverWalletPage: React.FC = () => {
         period_start: periodStart,
         period_end: periodEnd,
       });
+
       setPayoutAmount('');
       setPayoutAccount('');
       setPayoutName('');
-      setShowPayoutModal(false);
-      await fetchWallet();
-      await fetchPayouts();
-      await fetchReceipts();
+      setRequestError(null);
       showToast({ type: 'success', title: 'Payout requested successfully.' });
+      await loadAllData();
     } catch (error: any) {
-      setPayoutError(error.response?.data?.error || 'Failed to request payout.');
-      showToast({ type: 'error', title: error.response?.data?.error || 'Failed to request payout.' });
+      setRequestError(error.response?.data?.error || 'Failed to request payout.');
     } finally {
-      setPayoutLoading(false);
+      setRequestLoading(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="max-w-6xl mx-auto px-4 py-8">
-        <div className="flex items-center justify-center h-64">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-8 h-8 border-4 border-sakay-green border-t-transparent rounded-full animate-spin" />
-            <p className="text-gray-600">Loading wallet...</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const balance = wallet ? parseFloat(wallet.balance) : 0;
+  const balance = parseFloat(netEarnings);
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-8">
+      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="sm" onClick={() => navigate('/driver/dashboard')} leftIcon={<ArrowLeft className="w-4 h-4" />}>
             Back to Dashboard
           </Button>
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Driver Earnings</h1>
+            <h1 className="text-2xl font-bold text-gray-900">Earnings and Payout</h1>
             <p className="text-gray-600 mt-1">
-              Manage your earnings, request payouts, and view payment receipts.
+              View your current total earnings and request a payout.
             </p>
           </div>
         </div>
-        <Button
-          onClick={() => setShowPayoutModal(true)}
-          variant="primary"
-          fullWidth={false}
-        >
-          Request Payout
-        </Button>
+        <div className="flex items-center gap-2">
+          <AccreditationCTA />
+        </div>
       </div>
 
-      {/* Wallet Balance Card */}
-      {wallet && (
-        <WalletCard wallet={wallet} onPayoutRequest={() => setShowPayoutModal(true)} />
-      )}
+      {/* Total Earnings Card */}
+      <Card>
+        <CardHeader
+          title="Total Earnings"
+          subtitle="Current earnings available for payout"
+        />
+        <CardContent>
+          <div className="flex flex-col items-center justify-center py-12">
+            <div className="text-6xl font-bold text-gray-900 mb-2">
+              ₱{formatCurrency(balance)}
+            </div>
+            <div className="flex items-center gap-2 text-gray-500 text-sm">
+              <Banknote className="w-4 h-4" />
+              <span>Available to pay out</span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
-      {/* Request Payout Modal */}
-      <div
-        className={`fixed inset-0 z-50 ${showPayoutModal ? 'flex items-center justify-center' : 'hidden'}`}
-      >
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowPayoutModal(false)} />
-        <Card className="w-full max-w-md p-6 bg-white relative z-10">
-          <CardHeader title="Request Payout" subtitle="Transfer earnings to your payout account" />
-          <CardContent>
-            <form onSubmit={handleRequestPayout} className="space-y-4">
+      {/* Request Payout Card */}
+      <Card>
+        <CardHeader
+          title="Request Payout"
+          subtitle="Transfer your earnings to your bank account or e-wallet"
+        />
+        <CardContent>
+          <form onSubmit={handleRequestPayout} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1">
-                <label className="text-sm font-medium text-gray-700">Amount (₱)</label>
+                <label className="text-sm font-medium text-gray-700">Payout Amount (₱)</label>
                 <Input
                   type="number"
                   value={payoutAmount}
                   onChange={(e) => setPayoutAmount(e.target.value)}
-                  placeholder="e.g., 5000.00"
+                  placeholder="e.g., 500.00"
                   min="0"
                   step="0.01"
-                  disabled={payoutLoading}
-                  error={payoutError}
+                  disabled={requestLoading}
+                  error={requestError}
                 />
               </div>
               <div className="flex flex-col gap-1">
@@ -188,83 +200,60 @@ export const DriverWalletPage: React.FC = () => {
                   value={payoutMethod}
                   onChange={(e) => setPayoutMethod(e.target.value)}
                   options={payoutMethodOptions}
-                  disabled={payoutLoading}
+                  disabled={requestLoading}
                 />
               </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-sm font-medium text-gray-700">Payout Account</label>
-                <Input
-                  value={payoutAccount}
-                  onChange={(e) => setPayoutAccount(e.target.value)}
-                  placeholder="e.g., +639171234568"
-                  disabled={payoutLoading}
-                />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-gray-700">Account Number</label>
+              <Input
+                type="text"
+                value={payoutAccount}
+                onChange={(e) => setPayoutAccount(e.target.value)}
+                placeholder="e.g., 1234567890"
+                disabled={requestLoading}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-gray-700">Account Name</label>
+              <Input
+                type="text"
+                value={payoutName}
+                onChange={(e) => setPayoutName(e.target.value)}
+                placeholder="e.g., Juan Dela Cruz"
+                disabled={requestLoading}
+              />
+            </div>
+            {requestError && (
+              <div className="p-3 rounded bg-red-50 border border-red-200 text-red-800 text-sm">
+                {requestError}
               </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-sm font-medium text-gray-700">Account Name</label>
-                <Input
-                  value={payoutName}
-                  onChange={(e) => setPayoutName(e.target.value)}
-                  placeholder="e.g., Juan Dela Cruz"
-                  disabled={payoutLoading}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm font-medium text-gray-700">Period Start</label>
-                  <Input
-                    type="date"
-                    value={periodStart}
-                    onChange={(e) => setPeriodStart(e.target.value)}
-                    disabled={payoutLoading}
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm font-medium text-gray-700">Period End</label>
-                  <Input
-                    type="date"
-                    value={periodEnd}
-                    onChange={(e) => setPeriodEnd(e.target.value)}
-                    disabled={payoutLoading}
-                  />
-                </div>
-              </div>
-              {payoutError && (
-                <div className="p-3 rounded bg-red-50 border border-red-200 text-red-800 text-sm">
-                  {payoutError}
-                </div>
-              )}
-            </form>
-          </CardContent>
-          <CardFooter>
-            <Button
-              onClick={() => setShowPayoutModal(false)}
-              variant="outline"
-              disabled={payoutLoading}
-            >
-              Cancel
-            </Button>
+            )}
             <Button
               type="submit"
-              disabled={payoutLoading || !payoutAmount || parseFloat(payoutAmount) <= 0}
+              disabled={requestLoading || !payoutAmount || parseFloat(payoutAmount) <= 0}
               className="w-full"
             >
-              {payoutLoading ? 'Processing...' : 'Request Payout'}
+              {requestLoading ? 'Processing...' : 'Request Payout'}
             </Button>
-          </CardFooter>
-        </Card>
-      </div>
+          </form>
+        </CardContent>
+      </Card>
 
-      {/* Payout History */}
+      {/* Recent Earnings */}
       <Card>
         <CardHeader
-          title="Payout History"
-          subtitle={`${payouts.length} payout request${payouts.length !== 1 ? 's' : ''}`}
+          title="Recent Earnings"
+          subtitle={earningsHistory.length > 0 ? `Latest ${Math.min(earningsHistory.length, 5)} day(s)` : 'No earnings yet'}
         />
         <CardContent>
-          {payouts.length === 0 ? (
+          {loading ? (
             <div className="text-center py-8 text-gray-500">
-              No payout history yet.
+              Loading earnings...
+            </div>
+          ) : earningsHistory.length === 0 ? (
+            <div className="text-center py-8 text-gray-500">
+              No earnings yet.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -272,45 +261,24 @@ export const DriverWalletPage: React.FC = () => {
                 <thead>
                   <tr className="border-b border-gray-100">
                     <th className="py-3 px-4 text-sm font-medium text-gray-500">Date</th>
-                    <th className="py-3 px-4 text-sm font-medium text-gray-500">Amount</th>
-                    <th className="py-3 px-4 text-sm font-medium text-gray-500">Method</th>
-                    <th className="py-3 px-4 text-sm font-medium text-gray-500">Status</th>
-                    <th className="py-3 px-4 text-sm font-medium text-gray-500">Period</th>
+                    <th className="py-3 px-4 text-sm font-medium text-gray-500 text-right">Net Earnings</th>
+                    <th className="py-3 px-4 text-sm font-medium text-gray-500">Trips</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {payouts.map((payout) => (
-                    <tr key={payout.id} className="border-b border-gray-50 hover:bg-gray-50">
+                  {earningsHistory.map((earning) => (
+                    <tr key={earning.date} className="border-b border-gray-50 hover:bg-gray-50">
                       <td className="py-3 px-4 text-sm text-gray-700">
-                        {new Date(payout.created_at).toLocaleDateString()}
-                      </td>
-                      <td className="py-3 px-4 text-sm font-medium text-gray-900">
-                        ₱{parseFloat(payout.amount).toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
+                        {new Date(earning.date).toLocaleDateString('en-PH', {
+                          month: 'short',
+                          day: 'numeric',
                         })}
                       </td>
-                      <td className="py-3 px-4 text-sm text-gray-700 capitalize">
-                        {payout.payout_method}
-                      </td>
-                      <td className="py-3 px-4 text-sm">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                            payout.status === 'completed'
-                              ? 'bg-green-100 text-green-700'
-                              : payout.status === 'failed'
-                                ? 'bg-red-100 text-red-700'
-                                : payout.status === 'processing'
-                                  ? 'bg-blue-100 text-blue-700'
-                                  : 'bg-yellow-100 text-yellow-700'
-                          }`}
-                        >
-                          {(payout.status as PayoutStatus).charAt(0).toUpperCase() + payout.status.slice(1)}
-                        </span>
+                      <td className="py-3 px-4 text-sm font-medium text-gray-900 text-right">
+                        ₱{formatCurrency(earning.net_earnings)}
                       </td>
                       <td className="py-3 px-4 text-sm text-gray-700">
-                        {new Date(payout.period_start).toLocaleDateString()} -{' '}
-                        {new Date(payout.period_end).toLocaleDateString()}
+                        {earning.total_trips}
                       </td>
                     </tr>
                   ))}
@@ -320,47 +288,18 @@ export const DriverWalletPage: React.FC = () => {
           )}
         </CardContent>
       </Card>
-
-      {/* Receipts */}
-      <Card>
-        <CardHeader
-          title="Receipts"
-          subtitle={`${receipts.length} receipt${receipts.length !== 1 ? 's' : ''} available`}
-        />
-        <CardContent>
-          {receipts.length === 0 ? (
-            <div className="text-center py-8 text-gray-500">
-              No receipts yet.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {receipts.map((receipt) => (
-                <div key={receipt.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-100">
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">{receipt.receipt_number}</p>
-                    <p className="text-xs text-gray-500 capitalize">
-                      {receipt.receipt_type.replace('_', ' ')}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm font-medium text-gray-900">
-                      ₱{parseFloat(receipt.payment_amount || '0').toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      {new Date(receipt.issued_at).toLocaleDateString()}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 };
+
+function BadgeInline({ variant, size, children }: { variant: 'success' | 'danger' | 'warning'; size: 'sm'; children: React.ReactNode }) {
+  const base = 'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium';
+  const variants: Record<string, string> = {
+    success: 'bg-green-100 text-green-700',
+    danger: 'bg-red-100 text-red-700',
+    warning: 'bg-yellow-100 text-yellow-700',
+  };
+  return <span className={`${base} ${variants[variant]}`}>{children}</span>;
+}
 
 export default DriverWalletPage;

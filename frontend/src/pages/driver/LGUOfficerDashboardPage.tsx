@@ -42,6 +42,10 @@ export const LGUOfficerDashboardPage: React.FC = () => {
   const [reviewNotes, setReviewNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingDocs, setIsLoadingDocs] = useState(false);
+  const [reviewingDocumentId, setReviewingDocumentId] = useState<string | null>(null);
+  const [documentReviewNotes, setDocumentReviewNotes] = useState<Record<string, string>>({});
+  const [finalizeNotes, setFinalizeNotes] = useState('');
+  const [isFinalizing, setIsFinalizing] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [stats, setStats] = useState({
     pending: 0,
@@ -114,11 +118,12 @@ export const LGUOfficerDashboardPage: React.FC = () => {
     loadStats();
   }, [loadApplications, loadStats]);
 
-  const handleReview = (application: DriverAccreditation, action: 'approve' | 'reject') => {
+  const handleReview = async (application: DriverAccreditation, action: 'approve' | 'reject') => {
     setSelectedApplication(application);
     setReviewAction(action);
     setReviewNotes('');
     setShowReviewModal(true);
+    await loadDocuments(application.id);
   };
 
   const handleViewDocuments = async (application: DriverAccreditation) => {
@@ -150,11 +155,139 @@ export const LGUOfficerDashboardPage: React.FC = () => {
       loadApplications();
       loadStats();
     } catch (error: any) {
-      showToast({ type: 'error', title: 'Failed to submit review', message: error.response?.data?.detail });
+      showToast({ type: 'error', title: 'Failed to submit review', message: error.response?.data?.error?.message || error.response?.data?.detail || undefined });
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  // Per-document approve
+  const handleDocumentApprove = async (doc: DriverDocument, notes: string) => {
+    setReviewingDocumentId(doc.id);
+    setDocumentReviewNotes(prev => ({ ...prev, [doc.id]: notes }));
+    try {
+      await lguApi.approveDocument(doc.id, notes);
+      showToast({ type: 'success', title: `Document "${doc.file_name}" approved` });
+
+      // Compute updated documents and update state
+      const updatedDocs = selectedDocuments.map(d =>
+        d.id === doc.id
+          ? { ...d, status: 'approved' as const, reviewed_by_name: 'You', reviewed_at: new Date().toISOString() }
+          : d
+      );
+      setSelectedDocuments(updatedDocs);
+
+      // Auto-finalize accreditation when all documents are approved via per-document review
+      // Keep the modal open so the officer can still see all submitted documents
+      const allReviewed = updatedDocs.every(d => d.status !== 'pending');
+      const allApproved = updatedDocs.every(d => d.status === 'approved');
+      if (allReviewed && allApproved && selectedApplication) {
+        try {
+          await lguApi.approveAccreditation(selectedApplication.id, finalizeNotes.trim());
+          showToast({ type: 'success', title: 'Accreditation verified — all documents approved' });
+          loadApplications();
+          loadStats();
+        } catch (error: any) {
+          showToast({ type: 'error', title: 'Failed to finalize accreditation', message: error.response?.data?.error?.message || error.response?.data?.detail || undefined });
+        }
+      }
+    } catch (error: any) {
+      showToast({ type: 'error', title: `Failed to approve "${doc.file_name}"`, message: error.response?.data?.error?.message || error.response?.data?.detail || undefined });
+    } finally {
+      setReviewingDocumentId(null);
+    }
+  };
+
+  // Per-document reject
+  const handleDocumentReject = async (doc: DriverDocument, notes: string) => {
+    setReviewingDocumentId(doc.id);
+    setDocumentReviewNotes(prev => ({ ...prev, [doc.id]: notes }));
+    try {
+      await lguApi.rejectDocument(doc.id, notes);
+      showToast({ type: 'warning', title: `Document "${doc.file_name}" rejected` });
+      setSelectedDocuments(prev =>
+        prev.map(d =>
+          d.id === doc.id
+            ? { ...d, status: 'rejected' as const, reviewed_by_name: 'You', reviewed_at: new Date().toISOString() }
+            : d
+        )
+      );
+    } catch (error: any) {
+      showToast({ type: 'error', title: `Failed to reject "${doc.file_name}"`, message: error.response?.data?.error?.message || error.response?.data?.detail || undefined });
+    } finally {
+      setReviewingDocumentId(null);
+    }
+  };
+
+  // Reset per-document review state when modal closes
+  const resetDocumentReviewState = () => {
+    setReviewingDocumentId(null);
+    setDocumentReviewNotes({});
+    setFinalizeNotes('');
+  };
+
+  // Finalize accreditation based on per-document reviews
+  const handleFinalizeReview = async () => {
+    if (!selectedApplication) return;
+
+    const allReviewed = selectedDocuments.every(d => d.status !== 'pending');
+    if (!allReviewed) {
+      showToast({ type: 'error', title: 'Please review all documents before finalizing' });
+      return;
+    }
+
+    const allApproved = selectedDocuments.every(d => d.status === 'approved');
+    const anyRejected = selectedDocuments.some(d => d.status === 'rejected');
+
+    // Require notes if any document was rejected
+    if (anyRejected && !finalizeNotes.trim()) {
+      showToast({ type: 'error', title: 'Final rejection reason is required' });
+      return;
+    }
+
+    setIsFinalizing(true);
+    try {
+      if (allApproved) {
+        await finalizeApprovedAccreditation();
+      } else {
+        await lguApi.rejectAccreditation(selectedApplication.id, finalizeNotes.trim());
+        showToast({ type: 'success', title: 'Accreditation rejected — document issues found' });
+        setShowReviewModal(false);
+        setSelectedApplication(null);
+        setReviewAction(null);
+        setSelectedDocuments([]);
+        resetDocumentReviewState();
+        loadApplications();
+        loadStats();
+      }
+    } catch (error: any) {
+      showToast({ type: 'error', title: 'Failed to finalize review', message: error.response?.data?.error?.message || error.response?.data?.detail || undefined });
+    } finally {
+      setIsFinalizing(false);
+    }
+  };
+
+  // Finalize accreditation with approve action (used by manual Finalize Review and auto-finalize after per-document approval)
+  const finalizeApprovedAccreditation = async () => {
+    if (!selectedApplication) return;
+    setIsFinalizing(true);
+    try {
+      await lguApi.approveAccreditation(selectedApplication.id, finalizeNotes.trim());
+      showToast({ type: 'success', title: 'Accreditation verified — all documents approved' });
+      setShowReviewModal(false);
+      setSelectedApplication(null);
+      setReviewAction(null);
+      setSelectedDocuments([]);
+      resetDocumentReviewState();
+      loadApplications();
+      loadStats();
+    } catch (error: any) {
+      showToast({ type: 'error', title: 'Failed to finalize review', message: error.response?.data?.error?.message || error.response?.data?.detail || undefined });
+    } finally {
+      setIsFinalizing(false);
+    }
+  };
+
 
   if (isLoading && applications.length === 0) {
     return (
@@ -333,7 +466,13 @@ export const LGUOfficerDashboardPage: React.FC = () => {
       {/* Review Modal */}
       <Modal
         isOpen={showReviewModal}
-        onClose={() => { setShowReviewModal(false); setSelectedApplication(null); setReviewAction(null); setSelectedDocuments([]); }}
+        onClose={() => {
+          setShowReviewModal(false);
+          setSelectedApplication(null);
+          setReviewAction(null);
+          setSelectedDocuments([]);
+          resetDocumentReviewState();
+        }}
         title={reviewAction ? `${reviewAction === 'approve' ? 'Approve' : 'Reject'} Application` : 'Application Details'}
         size="xl"
       >
@@ -405,35 +544,117 @@ export const LGUOfficerDashboardPage: React.FC = () => {
                   <div className="w-8 h-8 border-4 border-sakay-green border-t-transparent rounded-full animate-spin mx-auto mb-4" />
                   <p className="text-gray-600">Loading documents...</p>
                 </div>
-              ) : reviewAction ? (
-                <DocumentReviewList
-                  documents={selectedDocuments}
-                  onView={(doc) => window.open(doc.file_url, '_blank')}
-                />
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {selectedDocuments.map(doc => (
-                    <div key={doc.id} className="p-3 bg-gray-50 rounded-lg">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="font-medium text-sm">{doc.file_name}</span>
-                        <StatusBadge status={doc.status} type="document" />
+                <>
+                  <DocumentReviewList
+                    documents={selectedDocuments}
+                    onView={(doc) => window.open(doc.file_url, '_blank')}
+                    onApprove={handleDocumentApprove}
+                    onReject={handleDocumentReject}
+                    reviewingDocId={reviewingDocumentId}
+                    reviewNotes={documentReviewNotes}
+                  />
+
+                  {/* Finalize Review Section (shown when all documents reviewed in View Docs mode) */}
+                  {reviewAction === null && selectedDocuments.length > 0 && selectedDocuments.every(d => d.status !== 'pending') && (
+                    <div className="mt-6 pt-6 border-t border-gray-100">
+                      <h4 className="font-medium text-gray-900 mb-4">Finalize Review</h4>
+                      <div className="flex items-center gap-3 mb-4">
+                        <Badge variant={selectedDocuments.every(d => d.status === 'approved') ? 'success' : 'danger'} className="px-3 py-1">
+                          {selectedDocuments.every(d => d.status === 'approved') ? 'All Documents Approved' : 'Some Documents Rejected'}
+                        </Badge>
+                        <span className="text-sm text-gray-500">
+                          {selectedDocuments.filter(d => d.status === 'approved').length} approved •
+                          {selectedDocuments.filter(d => d.status === 'rejected').length} rejected
+                        </span>
                       </div>
-                      <p className="text-xs text-gray-500">{(doc.file_size / 1024).toFixed(1)} KB • {doc.mime_type}</p>
-                      {doc.file_url && (
-                        <Button variant="ghost" size="sm" className="mt-2 w-full" leftIcon={<Eye className="w-3 h-3" />} onClick={() => window.open(doc.file_url, '_blank')}>
-                          View Document
+                      <textarea
+                        value={finalizeNotes}
+                        onChange={(e) => setFinalizeNotes(e.target.value)}
+                        placeholder={selectedDocuments.some(d => d.status === 'rejected') ? 'Required: Enter final rejection reason...' : 'Optional: Add final notes...'}
+                        rows={3}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-sakay-green focus:border-transparent text-sm"
+                      />
+                      <div className="flex justify-end gap-3 mt-4">
+                        <Button variant="secondary" onClick={() => { setFinalizeNotes(''); }}>
+                          Cancel
                         </Button>
-                      )}
-                    </div>
-                  ))}
-                  {selectedDocuments.length === 0 && (
-                    <div className="col-span-full text-center py-8 text-gray-500">
-                      No documents submitted yet
+                        <Button
+                          variant={selectedDocuments.some(d => d.status === 'rejected') ? 'danger' : 'primary'}
+                          onClick={handleFinalizeReview}
+                          disabled={isFinalizing || (selectedDocuments.some(d => d.status === 'rejected') && !finalizeNotes.trim())}
+                        >
+                          {isFinalizing ? 'Finalizing...' : 'Finalize Review'}
+                        </Button>
+                      </div>
                     </div>
                   )}
-                </div>
+                </>
               )}
             </div>
+
+            {/* Registered Vehicles */}
+            {selectedApplication && selectedApplication.vehicles && selectedApplication.vehicles.length > 0 && (
+              <div className="border-t border-gray-100 pt-6">
+                <h4 className="font-medium text-gray-900 mb-4">Registered Vehicles</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {selectedApplication.vehicles.map((v) => (
+                    <div key={v.id} className="p-4 bg-gray-50 border border-gray-100 rounded-lg">
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className={`px-2 py-0.5 text-xs font-medium rounded-full ${v.status === 'active' ? 'bg-green-100 text-green-700' : v.status === 'maintenance' ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-700'}`}>
+                          {v.status_display}
+                        </span>
+                        {v.is_primary && (
+                          <span className="text-xs font-medium text-sakay-green bg-green-50 px-2 py-0.5 rounded">Primary</span>
+                        )}
+                      </div>
+                      <p className="text-sm font-medium text-gray-900 truncate">{v.plate_number}</p>
+                      <p className="text-sm text-gray-600 capitalize">{v.vehicle_type_display}</p>
+                      <p className="text-sm text-gray-600">{v.brand} {v.model}</p>
+                      <p className="text-sm text-gray-600">Year: {v.year} • Seats: {v.seat_capacity}</p>
+                      <div className="space-y-1 mt-3">
+                        <p className="text-xs text-gray-500">OR Expiry</p>
+                        <p className="text-sm text-gray-600">{v.or_expiry || 'N/A'}</p>
+                        <p className="text-xs text-gray-500">CR Expiry</p>
+                        <p className="text-sm text-gray-600">{v.cr_expiry || 'N/A'}</p>
+                        <p className="text-xs text-gray-500">Insurance Expiry</p>
+                        <p className="text-sm text-gray-600">{v.insurance_expiry || 'N/A'}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Registered Franchise */}
+            {selectedApplication && selectedApplication.franchises && selectedApplication.franchises.length > 0 && (
+              <div className="border-t border-gray-100 pt-6">
+                <h4 className="font-medium text-gray-900 mb-4">Registered Franchise(s)</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {selectedApplication.franchises.map((f) => (
+                    <div key={f.id} className="p-4 bg-gray-50 border border-gray-100 rounded-lg">
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className={`px-2 py-0.5 text-xs font-medium rounded-full ${f.is_active ? 'bg-green-100 text-green-700' : f.is_expired ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-700'}`}>
+                          {f.status_display}
+                        </span>
+                      </div>
+                      <p className="text-sm font-medium text-gray-900 truncate">#{f.franchise_number}</p>
+                      <p className="text-sm text-gray-600">Vehicle: {f.vehicle_plate}</p>
+                      <p className="text-sm text-gray-600">LGU: {f.lgu_unit_name}</p>
+                      <p className="text-sm text-gray-600 capitalize">{f.route_covered || 'N/A'}</p>
+                      <div className="space-y-1 mt-3">
+                        <p className="text-xs text-gray-500">Issued</p>
+                        <p className="text-sm text-gray-600">{f.issued_at}</p>
+                        <p className="text-xs text-gray-500">Expires</p>
+                        <p className="text-sm text-gray-600">{f.expires_at}</p>
+                        <p className="text-xs text-gray-500">Days Until Expiry</p>
+                        <p className="text-sm text-gray-600">{f.days_until_expiry}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Review Actions */}
             {reviewAction && (
@@ -457,7 +678,7 @@ export const LGUOfficerDashboardPage: React.FC = () => {
                     <Button
                       variant={reviewAction === 'approve' ? 'primary' : 'danger'}
                       onClick={handleSubmitReview}
-                      disabled={isSubmitting || (reviewAction === 'reject' && !reviewNotes.trim())}
+                      disabled={isSubmitting || (reviewAction !== 'approve' && !reviewNotes.trim())}
                     >
                       {isSubmitting ? 'Processing...' : reviewAction === 'approve' ? 'Approve' : 'Reject'}
                     </Button>

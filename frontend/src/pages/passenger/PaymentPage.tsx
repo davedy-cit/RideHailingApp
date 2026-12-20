@@ -5,6 +5,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { paymentApi } from '../../services/paymentApi';
+import { rideApi } from '../../services/rideApi';
 import type { PaymentMethod } from '../../types';
 import { PaymentMethodSelector } from '../../components/common/PaymentMethodSelector';
 import { Button } from '../../components/ui/Button';
@@ -27,16 +28,96 @@ export const PaymentPage: React.FC = () => {
   const fetchRideDetails = useCallback(async () => {
     if (!rideId) return;
     try {
-      // Try to get ride details to show amount
-      // This is a best-effort fetch; if the endpoint doesn't exist, we'll show defaults
+      const response = await rideApi.getRide(rideId);
+      const ride = response.ride;
+      // Guard: only allow payment on completed rides (UML activity diagram: payment follows trip completion)
+      if (ride.status !== 'completed') {
+        setError('Payment is only available for completed rides.');
+        setRideAmount('0.00');
+        setRideStatus(ride.status);
+        return;
+      }
+      // Use final_fare if available, otherwise total_fare, otherwise fare_estimate
+      const amount = ride.final_fare || ride.total_fare || ride.fare_estimate || '0.00';
+      setRideAmount(amount);
+      setRideStatus(ride.status);
     } catch (error) {
       // Silently ignore - we'll proceed with manual entry
+      setRideAmount('0.00');
     }
   }, [rideId]);
 
   useEffect(() => {
     fetchRideDetails();
   }, [fetchRideDetails]);
+
+  // WebSocket connection for real-time ride status updates so the payment page
+  // re-fetches when the driver ends the ride (status -> completed).
+  useEffect(() => {
+    if (!rideId) return;
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const token = localStorage.getItem('access_token');
+    const isDev = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    const wsHost = isDev ? 'localhost:8000' : window.location.host;
+    const wsUrl = token
+      ? `${protocol}//${wsHost}/ws/ride/${rideId}/?token=${token}`
+      : `${protocol}//${wsHost}/ws/ride/${rideId}/`;
+    let ws: WebSocket | null = null;
+    let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempts = 0;
+    const maxReconnectAttempts = 10;
+    let isMounted = true;
+
+    const connect = () => {
+      if (!isMounted) return;
+      ws = new WebSocket(wsUrl);
+
+      ws.onopen = () => {
+        console.log(`[PaymentPage] WebSocket connected: ride ${rideId}`);
+        reconnectAttempts = 0;
+      };
+
+      ws.onmessage = (event) => {
+        if (!isMounted) return;
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === 'status_changed') {
+            console.log(`[PaymentPage] Status changed: ${data.status}, reloading ride`);
+            fetchRideDetails();
+          }
+        } catch (err) {
+          console.error('[PaymentPage] Failed to parse WebSocket message:', err);
+        }
+      };
+
+      ws.onclose = () => {
+        if (isMounted && reconnectAttempts < maxReconnectAttempts) {
+          reconnectAttempts++;
+          const delay = Math.min(1000 * 2 ** (reconnectAttempts - 1), 30000);
+          if (reconnectTimeout) clearTimeout(reconnectTimeout);
+          reconnectTimeout = setTimeout(connect, delay);
+        }
+      };
+
+      ws.onerror = (err) => {
+        console.error('[PaymentPage] WebSocket error:', err);
+        if (isMounted && reconnectAttempts < maxReconnectAttempts) {
+          reconnectAttempts++;
+          const delay = Math.min(1000 * 2 ** (reconnectAttempts - 1), 30000);
+          if (reconnectTimeout) clearTimeout(reconnectTimeout);
+          reconnectTimeout = setTimeout(connect, delay);
+        }
+      };
+    };
+
+    connect();
+
+    return () => {
+      isMounted = false;
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      if (ws) ws.close();
+    };
+  }, [fetchRideDetails, rideId]);
 
   const handleProcessPayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,10 +133,10 @@ export const PaymentPage: React.FC = () => {
         payment_method: paymentMethod,
       });
       showToast({ type: 'success', title: 'Payment processed successfully.' });
-      navigate(`/passenger/rides/${rideId}`);
+      navigate(`/passenger/rides/${rideId}?from=payment`);
     } catch (error: any) {
-      setError(error.response?.data?.error || 'Failed to process payment.');
-      showToast({ type: 'error', title: error.response?.data?.error || 'Failed to process payment.' });
+      setError(error.response?.data?.error?.message || 'Failed to process payment.');
+      showToast({ type: 'error', title: error.response?.data?.error?.message || 'Failed to process payment.' });
     } finally {
       setProcessing(false);
     }
@@ -122,10 +203,14 @@ export const PaymentPage: React.FC = () => {
         <CardFooter>
           <Button
             onClick={handleProcessPayment}
-            disabled={processing}
+            disabled={processing || rideStatus !== 'completed'}
             className="w-full"
           >
-            {processing ? 'Processing Payment...' : 'Pay Now'}
+            {processing
+              ? 'Processing Payment...'
+              : rideStatus !== 'completed'
+                ? 'Pay Now — Ride Not Completed'
+                : 'Pay Now'}
           </Button>
         </CardFooter>
       </Card>

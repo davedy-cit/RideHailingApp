@@ -174,6 +174,7 @@ export interface RegisterData {
   user_role: UserRole;
   date_of_birth?: string;
   gender?: string;
+  lgu_unit?: string;
 }
 
 export interface OTPVerifyData {
@@ -319,6 +320,8 @@ export interface DriverAccreditation {
   medical_expiry?: string;
   police_clearance_expiry?: string;
   training_certificates?: { id: string; name: string; expiry_date?: string }[];
+  vehicles: Vehicle[];
+  franchises: Franchise[];
   is_verified: boolean;
   is_expired: boolean;
   days_until_expiry: number;
@@ -375,6 +378,7 @@ export interface DriverDocument {
   reviewed_by_name: string | null;
   reviewed_at: string | null;
   notes: string;
+  resubmission_count: number;
   is_expired: boolean;
   created_at: string;
   updated_at: string;
@@ -484,10 +488,10 @@ export interface DriverRegistrationFormData {
   vehicle: VehicleRegistrationData;
 
   // Step 4: Documents
-  or_image: File | null;
-  cr_image: File | null;
-  insurance_image: File | null;
   franchise_image: File | null;
+  medical_image: File | null;
+  police_clearance_image: File | null;
+  training_image: File | null;
 
   // Step 5: LGU Selection
   lgu_code: string;
@@ -511,7 +515,7 @@ export const REGISTRATION_STEPS: { step: RegistrationStep; title: string; descri
 
 export type RideModeType = 'tricycle' | 'jeepney' | 'uv_express' | 'habal_habal' | 'etrike' | 'car';
 
-export type RideStatus = 'requested' | 'matched' | 'driver_en_route' | 'ongoing' | 'completed' | 'cancelled';
+export type RideStatus = 'requested' | 'declined' | 'matched' | 'driver_en_route' | 'ongoing' | 'completed' | 'cancelled';
 
 export interface RideMode {
   mode_code: RideModeType;
@@ -520,6 +524,7 @@ export interface RideMode {
   per_km_rate: string;
   seat_capacity: number;
   is_shared: boolean;
+  category: 'public' | 'private';
   booking_fee: string;
   is_active: boolean;
   display_order: number;
@@ -590,11 +595,17 @@ export interface Ride {
   passenger_name: string;
   driver?: string;
   driver_name?: string;
+  driver_phone?: string;
+  driver_license_number?: string;
+  driver_badge_number?: string;
+  driver_franchise_number?: string;
   vehicle?: string;
   mode: RideMode;
   pickup_location: RideLocation;
   dropoff_location: RideLocation;
   status: RideStatus;
+  is_shared: boolean;
+  pakyawan_group_id?: string;
   is_trip_chain: boolean;
   leg_count: number;
   fare_estimate: string;
@@ -636,6 +647,7 @@ export interface RideCancelRequest {
 
 export interface RideRateRequest {
   rating: number;
+  rating_type?: 'driver' | 'passenger' | 'ride';
   comment?: string;
 }
 
@@ -711,11 +723,18 @@ export type PakyawanGroupStatus = 'forming' | 'matched' | 'ongoing' | 'completed
 export interface PakyawanGroup {
   id: string;
   ride: string;
+  owner?: {
+    id: string;
+    full_name: string;
+    phone: string;
+  } | null;
   direction: string;
   max_seats: number;
   matched_seats: number;
   group_status: PakyawanGroupStatus;
   group_status_display: string;
+  is_owner?: boolean;
+  start_vote?: StartVote | null;
   created_at: string;
   updated_at: string;
 }
@@ -727,9 +746,52 @@ export interface FareShare {
   group: string;
   passenger_count: number;
   share_amount: string;
+  base_fare_share: string;
+  distance_fare_share: string;
+  booking_fee_amount: string;
+  surge_amount: string;
   is_paid: boolean;
   paid_at: string | null;
+  accepted: boolean;
 }
+
+// ==================== START VOTE TYPES ====================
+
+export type StartVoteStatus = 'open' | 'extended' | 'completed' | 'force_started' | 'expired';
+export type VoteChoice = 'accept' | 'decline';
+
+export interface StartVote {
+  id: string;
+  group: string;
+  status: StartVoteStatus;
+  status_display: string;
+  timer_seconds: number;
+  extensions_used: number;
+  max_extensions: number;
+  expires_at: string | null;
+  accept_count?: number;
+  decline_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Vote {
+  id: string;
+  start_vote: string;
+  passenger: string;
+  choice: VoteChoice;
+  created_at: string;
+}
+
+export interface AskStartRequest {
+  timer_seconds?: number;
+}
+
+export interface VoteStartRequest {
+  choice: VoteChoice;
+}
+
+export interface ForceStartRequest {}
 
 export interface CreatePakyawanGroupRequest {
   ride_id: string;
@@ -739,7 +801,26 @@ export interface CreatePakyawanGroupRequest {
 
 export interface JoinPakyawanGroupRequest {
   group_id: string;
-  ride_id: string;
+  ride_id?: string;
+}
+
+export interface LeaveGroupResponse {
+  message: string;
+  group: PakyawanGroup;
+}
+
+export interface CancelGroupResponse {
+  message: string;
+  group: PakyawanGroup;
+}
+
+export interface TransferOwnershipRequest {
+  new_owner_id: string;
+}
+
+export interface TransferOwnershipResponse {
+  message: string;
+  group: PakyawanGroup;
 }
 
 // ==================== UI STATE ====================
@@ -840,11 +921,316 @@ export interface PayoutCreateRequest {
 export interface Receipt {
   id: string;
   payment?: string;
+  ride_id?: string;
   receipt_number: string;
   receipt_type: ReceiptType;
   payment_amount?: string;
   payment_type?: string;
+  base_fare_amount?: string;
+  distance_fare_amount?: string;
+  booking_fee_amount?: string;
+  surge_amount?: string;
   user_name?: string;
   issued_at: string;
   download_url?: string;
+}
+
+// ==================== SURGE PRICING / BAGYO MODE TYPES (Feature #8) ====================
+
+export type SurgeType = 'weather' | 'demand' | 'event' | 'holiday';
+
+export interface SurgePeriod {
+  id: string;
+  name: string;
+  surge_type: SurgeType;
+  surge_type_display: string;
+  multiplier: string;
+  area_geojson: Record<string, unknown>;
+  start_time: string;
+  end_time: string;
+  is_active: boolean;
+  is_currently_active: boolean;
+  created_by: string | null;
+  created_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateSurgePeriodRequest {
+  name: string;
+  surge_type: SurgeType;
+  multiplier: number;
+  area_geojson?: Record<string, unknown>;
+  start_time: string;
+  end_time: string;
+  is_active?: boolean;
+}
+
+export interface UpdateSurgePeriodRequest {
+  name?: string;
+  surge_type?: SurgeType;
+  multiplier?: number;
+  area_geojson?: Record<string, unknown>;
+  start_time?: string;
+  end_time?: string;
+  is_active?: boolean;
+}
+
+export interface SurgeApplicableResponse {
+  applicable_surges: SurgePeriod[];
+  max_multiplier: string;
+}
+
+export interface SurgePeriodSummary {
+  surge_type: string;
+  active_count: number;
+  average_multiplier: string;
+  total_affected_rides: number;
+}
+
+// ==================== PAGASA WEATHER ALERT TYPES (Feature #8 - LGU/PAGASA) ====================
+
+export type WeatherAlertType = 'typhoon' | 'heavy_rain' | 'flood' | 'storm_surge' | 'thunderstorm' | 'general';
+export type WeatherAlertSeverity = 'info' | 'watch' | 'warning' | 'critical';
+
+export interface WeatherAlert {
+  id: string;
+  alert_id: string;
+  alert_type: WeatherAlertType;
+  severity: WeatherAlertSeverity;
+  title: string;
+  description: string;
+  area_geojson: Record<string, unknown>;
+  issued_at: string;
+  expires_at: string | null;
+  is_active: boolean;
+  is_currently_active: boolean;
+  source: string;
+  raw_data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutoSurgeTrigger {
+  id: string;
+  name: string;
+  alert_type: WeatherAlertType;
+  min_severity: WeatherAlertSeverity;
+  surge_multiplier: string;
+  duration_hours: number;
+  area_geojson: Record<string, unknown>;
+  is_active: boolean;
+  created_by: string | null;
+  created_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateAutoSurgeTriggerRequest {
+  name: string;
+  alert_type: WeatherAlertType;
+  min_severity: WeatherAlertSeverity;
+  surge_multiplier: number;
+  duration_hours: number;
+  area_geojson?: Record<string, unknown>;
+  is_active?: boolean;
+}
+
+export interface UpdateAutoSurgeTriggerRequest {
+  name?: string;
+  alert_type?: WeatherAlertType;
+  min_severity?: WeatherAlertSeverity;
+  surge_multiplier?: number;
+  duration_hours?: number;
+  area_geojson?: Record<string, unknown>;
+  is_active?: boolean;
+}
+
+export type SurgeNotificationType = 'weather_surge' | 'surge_ended' | 'surge_updated';
+export type SurgeNotificationRecipient = 'driver' | 'passenger' | 'all';
+
+export interface SurgeNotification {
+  id: string;
+  surge_period: string;
+  surge_period_name: string;
+  surge_period_multiplier: string;
+  notification_type: SurgeNotificationType;
+  recipient_type: SurgeNotificationRecipient;
+  title: string;
+  message: string;
+  sent_at: string;
+  read_count: number;
+}
+
+// ==================== RATING TYPES (Feature #9) ====================
+
+export type RatingType = 'driver' | 'passenger' | 'ride';
+
+export interface Rating {
+  id: string;
+  ride: string;
+  ride_id: string;
+  rater: string;
+  rater_name: string;
+  ratee: string;
+  ratee_name: string;
+  rating_type: RatingType;
+  rating_type_display: string;
+  score: number;
+  comment: string;
+  tags: string[];
+  created_at: string;
+}
+
+export interface CreateRatingRequest {
+  ride_id: string;
+  rating_type: RatingType;
+  rating: number;
+  comment?: string;
+}
+
+// ==================== ADMIN DASHBOARD TYPES (Feature #9) ====================
+
+export interface SystemMetrics {
+  total_users: number;
+  total_drivers: number;
+  total_passengers: number;
+  total_rides: number;
+  completed_rides: number;
+  cancelled_rides: number;
+  active_surge_periods: number;
+  total_revenue: string;
+  platform_fee_revenue: string;
+}
+
+export interface DriverPerformance {
+  driver_id: string;
+  driver_name: string;
+  total_trips: number;
+  average_rating: string;
+  total_earnings: string;
+  online_hours: string;
+  accreditation_status: string;
+}
+
+export interface PendingAccreditation {
+  id: string;
+  driver_name: string;
+  lgu_code: string | null;
+  badge_number: string;
+  submitted_at: string;
+}
+
+// ==================== DRIVER EARNINGS TYPES ====================
+
+export interface DriverEarnings {
+  id: string;
+  driver: string;
+  date: string;
+  gross_earnings: string;
+  platform_fee: string;
+  net_earnings: string;
+  total_trips: number;
+  total_distance_km: string;
+  online_hours: string;
+  surge_earnings: string;
+  tips: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DriverEarningsSummary {
+  total_trips: number;
+  completed_trips: number;
+  cancelled_trips: number;
+  gross_earnings: string;
+  platform_fee: string;
+  net_earnings: string;
+  average_fare: string;
+  average_rating: string;
+  surge_earnings: string;
+  tips: string;
+  online_hours: string;
+}
+
+export interface DriverEarningsHistory {
+  date: string;
+  gross_earnings: string;
+  net_earnings: string;
+  total_trips: number;
+  total_distance_km: string;
+  surge_earnings: string;
+  tips: string;
+}
+
+// ==================== PASSENGER REPORTS TYPES ====================
+
+export interface PassengerSpending {
+  id: string;
+  passenger: string;
+  date: string;
+  total_spent: string;
+  total_trips: number;
+  total_distance_km: string;
+  wallet_topups: string;
+  cash_payments: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RatingBreakdown {
+  score: number;
+  count: number;
+  label: string;
+}
+
+export interface PassengerReportSummary {
+  total_rides: number;
+  completed_rides: number;
+  cancelled_rides: number;
+  total_spent: string;
+  average_fare: string;
+  active_ride: boolean;
+  pending_payments: number;
+  rides_by_status: Array<{
+    status: string;
+    status_label: string;
+    count: number;
+  }>;
+  rides_by_mode: Array<{
+    mode_code: string;
+    mode_name: string;
+    count: number;
+  }>;
+  ratings_given: RatingBreakdown[];
+  ratings_received: RatingBreakdown[];
+}
+
+export interface PassengerReportHistoryItem {
+  id: string;
+  pickup: string;
+  dropoff: string;
+  status: string;
+  status_display: string;
+  mode: string;
+  fare: string;
+  request_time: string;
+  ended_at: string | null;
+  driver_name: string;
+  vehicle_plate: string | null;
+  is_shared: boolean;
+  passenger_rated: boolean;
+  passenger_rating_score: number | null;
+  driver_rated: boolean;
+  driver_rating_score: number | null;
+}
+
+export interface PassengerSpendingBreakdown {
+  by_payment_method: Array<{
+    method: string;
+    method_label: string;
+    total: string;
+    count: number;
+  }>;
+  daily_spending: PassengerSpending[];
 }

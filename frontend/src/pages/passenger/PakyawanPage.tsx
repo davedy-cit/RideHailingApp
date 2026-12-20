@@ -1,34 +1,38 @@
 // Pakyawan Page - Feature #5 Step 5.6
 // Main Pakyawan share-ride page for passengers with create group form and available groups list
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { pakyawanApi } from '../../services/pakyawanApi';
 import type { PakyawanGroup } from '../../types';
 import { PakyawanGroupList } from '../../components/pakyawan/PakyawanGroupList';
-import { FareShareBreakdown } from '../../components/pakyawan/FareShareBreakdown';
-import { FareShareList } from '../../components/pakyawan/FareShareList';
-import type { FareShare } from '../../types';
 import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
-import { CardHeader } from '../../components/ui/Card';
-import { CardContent } from '../../components/ui/Card';
 import { useToast } from '../../contexts/ToastContext';
+
+// Poll every 30 seconds to check for newly created groups from other passengers
+const GROUP_LIST_POLL_INTERVAL = 30000;
 
 export const PakyawanPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [groups, setGroups] = useState<PakyawanGroup[]>([]);
-  const [fareShares, setFareShares] = useState<FareShare[]>([]);
   const [loading, setLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchGroups = useCallback(async () => {
     setLoading(true);
     try {
       const data = await pakyawanApi.listGroups();
-      setGroups(data);
+      // Filter out groups the current user created or already joined (is_owner)
+      // and groups no longer accepting members (ongoing/completed/cancelled groups removed)
+      const availableGroups = data.filter(
+        (g) =>
+          g.is_owner !== true &&
+          (g.group_status === 'forming' || g.group_status === 'matched')
+      );
+      setGroups(availableGroups);
       setCreateError(null);
     } catch (error) {
       setCreateError('Failed to load available groups.');
@@ -40,21 +44,42 @@ export const PakyawanPage: React.FC = () => {
 
   useEffect(() => {
     fetchGroups();
+
+    // Live monitoring: poll for newly created groups from other passengers
+    pollIntervalRef.current = setInterval(fetchGroups, GROUP_LIST_POLL_INTERVAL);
+
+    return () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+      }
+    };
   }, [fetchGroups]);
 
-  const handleJoinGroup = async (groupId: string, rideId: string) => {
+  const handleSelectGroup = (group: PakyawanGroup) => {
+    navigate(`/passenger/pakyawan/groups/${group.id}`);
+  };
+
+  const handleJoinGroup = async (groupId: string) => {
     try {
-      const result = await pakyawanApi.joinGroup({ group_id: groupId, ride_id: rideId });
+      const group = groups.find((g) => g.id === groupId);
+      if (group?.group_status !== 'forming' && group?.group_status !== 'matched') {
+        showToast({ type: 'error', title: 'Group is closed to new members.' });
+        return;
+      }
+      const result = await pakyawanApi.joinGroup({ group_id: groupId });
+      // Update the joined group's matched_seats from the API response
       setGroups((prev) =>
         prev.map((g) =>
           g.id === groupId
-            ? { ...g, matched_seats: g.matched_seats + 1 }
+            ? { ...g, matched_seats: result.group?.matched_seats ?? g.matched_seats + 1 }
             : g
         )
       );
       showToast({ type: 'success', title: `Joined group! Your fare share: ₱${result.share_amount}` });
+      // Redirect to the group detail page so the passenger can track the ride
+      navigate(`/passenger/pakyawan/groups/${groupId}`);
     } catch (error: any) {
-      showToast({ type: 'error', title: error.response?.data?.error || 'Failed to join group.' });
+      showToast({ type: 'error', title: error.response?.data?.error?.message || 'Failed to join group.' });
     }
   };
 
@@ -88,35 +113,10 @@ export const PakyawanPage: React.FC = () => {
         <PakyawanGroupList
           groups={groups}
           onJoin={handleJoinGroup}
+          onSelect={handleSelectGroup}
           loading={loading}
           disabled={false}
         />
-      </div>
-
-      {/* Fare Sharing Breakdown */}
-      <div className="flex flex-col lg:flex-row gap-8">
-        <Card className="flex-1">
-          <CardHeader title="Fare Sharing" subtitle="Split fare among group passengers" />
-          <CardContent>
-            <FareShareBreakdown
-              totalFare="240.00"
-              passengerCount={fareShares.length || 4}
-              sharePerPassenger={
-                fareShares.length > 0
-                  ? fareShares.reduce((sum, s) => sum + parseFloat(s.share_amount), 0).toFixed(2)
-                  : '60.00'
-              }
-              paidCount={fareShares.filter((s) => s.is_paid).length}
-              unpaidCount={fareShares.filter((s) => !s.is_paid).length}
-            />
-            {fareShares.length > 0 && (
-              <div className="mt-6">
-                <h3 className="text-lg font-semibold text-gray-900 mb-3">Passenger Shares</h3>
-                <FareShareList fareShares={fareShares} />
-              </div>
-            )}
-          </CardContent>
-        </Card>
       </div>
     </div>
   );

@@ -113,6 +113,18 @@ export const rideApi = {
     const response = await api.post(`/driver/rides/${rideId}/cancel/`, data);
     return response.data;
   },
+
+  // Get ride details (driver endpoint - driver can access their own rides)
+  getDriverRide: async (rideId: string): Promise<{ ride: Ride }> => {
+    const response = await api.get(`/driver/rides/${rideId}/`);
+    return response.data;
+  },
+
+  // List driver's ride history (completed and cancelled rides)
+  listDriverRideHistory: async (): Promise<{ rides: Ride[] }> => {
+    const response = await api.get('/driver/rides/history/');
+    return response.data;
+  },
 };
 
 export default rideApi;

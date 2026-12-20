@@ -1,5 +1,5 @@
 // Driver Registration Page - Multi-step Form
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Loader2 } from 'lucide-react';
 import { REGISTRATION_STEPS, type RegistrationStep, type DriverRegistrationFormData, type VehicleRegistrationData, type LGUUnit } from '../../types';
@@ -14,6 +14,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
 import { useToast } from '../../contexts/ToastContext';
 import { useMediaQuery } from '../../hooks';
+import { useAuth } from '../../contexts/AuthContext';
 
 const GENDER_OPTIONS = [
   { value: 'male', label: 'Male' },
@@ -44,6 +45,7 @@ const DEFAULT_SEAT_CAPACITY: Record<string, number> = {
 export const DriverRegistrationPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { user, userLoaded } = useAuth();
   const isMobile = useMediaQuery('(max-width: 768px)');
 
   const [currentStep, setCurrentStep] = useState<RegistrationStep>(1);
@@ -56,9 +58,9 @@ export const DriverRegistrationPage: React.FC = () => {
 
   const [formData, setFormData] = useState<DriverRegistrationFormData>({
     // Step 1: Personal
-    full_name: '',
-    phone: '',
-    email: '',
+    full_name: user?.full_name || '',
+    phone: user?.phone || '',
+    email: user?.email || '',
     date_of_birth: '',
     gender: '',
     // Step 2: License
@@ -85,15 +87,29 @@ export const DriverRegistrationPage: React.FC = () => {
       insurance_image: null,
     },
     // Step 4: Documents
-    or_image: null,
-    cr_image: null,
-    insurance_image: null,
     franchise_image: null,
+    medical_image: null,
+    police_clearance_image: null,
+    training_image: null,
     // Step 5: LGU
     lgu_code: '',
     // Step 6: Review
     terms_accepted: false,
   });
+
+  // Pre-fill Personal Information from the registered user profile when it loads
+  // asynchronously. Only fills fields that are still empty so user edits are not
+  // overwritten. Runs when userLoaded becomes true and user is available.
+  useEffect(() => {
+    if (userLoaded && user) {
+      setFormData(prev => ({
+        ...prev,
+        full_name: prev.full_name || user.full_name || '',
+        phone: prev.phone || user.phone || '',
+        email: prev.email || user.email || '',
+      }));
+    }
+  }, [user, userLoaded]);
 
   // Fallback LGU data for development (when backend endpoint is not accessible)
   const fallbackLGUs: LGUUnit[] = [
@@ -241,6 +257,9 @@ export const DriverRegistrationPage: React.FC = () => {
         ...(formData.vehicle.cr_image ? [{ document_type: 'franchise', file: formData.vehicle.cr_image }] : []),
         ...(formData.vehicle.insurance_image ? [{ document_type: 'vehicle_inspection', file: formData.vehicle.insurance_image }] : []),
         ...(formData.franchise_image ? [{ document_type: 'franchise', file: formData.franchise_image }] : []),
+        ...(formData.medical_image ? [{ document_type: 'medical', file: formData.medical_image }] : []),
+        ...(formData.police_clearance_image ? [{ document_type: 'police_clearance', file: formData.police_clearance_image }] : []),
+        ...(formData.training_image ? [{ document_type: 'training', file: formData.training_image }] : []),
       ];
 
       await driverApi.submitAccreditationApplication({
@@ -254,7 +273,7 @@ export const DriverRegistrationPage: React.FC = () => {
         message: 'Your accreditation application has been submitted for review.'
       });
 
-      navigate('/driver/accreditation/status');
+      navigate('/driver/franchises');
     } catch (error: any) {
       // Backend returns error as {code, message, details} object - extract message string
       const errorMessage = error.response?.data?.error?.message
@@ -487,19 +506,19 @@ export const DriverRegistrationPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <FileUpload
                 field="or_image"
-                label="OR Image"
+                label="OR / Vehicle Document"
                 accept="image/*,application/pdf"
                 onFileSelect={(files) => updateVehicleFileField('or_image', files[0] || null)}
               />
               <FileUpload
                 field="cr_image"
-                label="CR Image"
+                label="Franchise / CR Document"
                 accept="image/*,application/pdf"
                 onFileSelect={(files) => updateVehicleFileField('cr_image', files[0] || null)}
               />
               <FileUpload
                 field="insurance_image"
-                label="Insurance Image"
+                label="Insurance / Vehicle Document"
                 accept="image/*,application/pdf"
                 onFileSelect={(files) => updateVehicleFileField('insurance_image', files[0] || null)}
               />
@@ -513,33 +532,29 @@ export const DriverRegistrationPage: React.FC = () => {
             <h3 className="text-lg font-semibold text-gray-900">Additional Documents</h3>
             <p className="text-gray-500">Upload any additional required documents (optional but recommended)</p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <FileUpload
-                field="or_image"
-                label="OR/CR Copy"
-                accept="image/*,application/pdf"
-                onFileSelect={(files) => updateFileField('or_image', files[0] || null)}
-              />
-              <FileUpload
-                field="cr_image"
-                label="Franchise Document"
-                accept="image/*,application/pdf"
-                onFileSelect={(files) => updateFileField('cr_image', files[0] || null)}
-              />
-            </div>
-
-            <FileUpload
-              field="insurance_image"
-              label="Insurance Policy"
-              accept="image/*,application/pdf"
-              onFileSelect={(files) => updateFileField('insurance_image', files[0] || null)}
-            />
-
             <FileUpload
               field="franchise_image"
-              label="Other Documents"
+              label="Franchise Document"
               accept="image/*,application/pdf"
               onFileSelect={(files) => updateFileField('franchise_image', files[0] || null)}
+            />
+            <FileUpload
+              field="medical_image"
+              label="Medical Certificate"
+              accept="image/*,application/pdf"
+              onFileSelect={(files) => updateFileField('medical_image', files[0] || null)}
+            />
+            <FileUpload
+              field="police_clearance_image"
+              label="Police Clearance"
+              accept="image/*,application/pdf"
+              onFileSelect={(files) => updateFileField('police_clearance_image', files[0] || null)}
+            />
+            <FileUpload
+              field="training_image"
+              label="Training Certificate"
+              accept="image/*,application/pdf"
+              onFileSelect={(files) => updateFileField('training_image', files[0] || null)}
             />
           </div>
         );
