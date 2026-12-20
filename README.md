@@ -99,6 +99,16 @@ Ride-hailing services in the Philippines must account for local transportation m
 
 ---
 
+## Student Information
+
+| Item | Details |
+|------|---------|
+| **Full Name** | Dave D. Mariquit |
+| **Course** | CCS670 — Object-Oriented Software Development |
+| **Year and Section** | MIT |
+
+---
+
 ## Technology Stack
 
 | Layer | Technology | Purpose |
@@ -268,6 +278,19 @@ Backend (`.env`):
 
 ---
 
+## Screenshots
+
+| Screen | Description | Image |
+|--------|-------------|-------|
+| Login Screen | JWT authentication login page for all user roles | \![Login Screen](docs/screenshots/login.png)\ |
+| Passenger Dashboard | Passenger homepage with ride booking and recent rides | \![Passenger Dashboard](docs/screenshots/passenger-dashboard.png)\ |
+| Ride Booking | Ride mode selection, fare estimate, and booking form | \![Ride Booking](docs/screenshots/ride-booking.png)\ |
+| Driver Dashboard | Driver online/offline toggle and ride request management | \![Driver Dashboard](docs/screenshots/driver-dashboard.png)\ |
+| Real-Time Tracking | Live map with driver location and ride status | \![Real-Time Tracking](docs/screenshots/tracking.png)\ |
+| LGU Officer Dashboard | Driver accreditation review and approval interface | \![LGU Dashboard](docs/screenshots/lgu-dashboard.png)\ |
+| Administrator Dashboard | System metrics, user management, and surge pricing | \![Admin Dashboard](docs/screenshots/admin-dashboard.png)\ |
+| SOS Alert | Emergency alert trigger and trusted contacts | \![SOS Alert](docs/screenshots/sos-alert.png)\ |
+
 ## Database E-ERD and UML Diagrams
 
 UML diagrams and the E-ERD are located in the `uml/` directory:
@@ -284,21 +307,6 @@ UML diagrams and the E-ERD are located in the `uml/` directory:
 | Class Overview | `uml/class_overview.puml` | High-level class summary |
 | ER/EER Diagram | `uml/eer_development.puml` | Crow's Foot database schema |
 
-Refer to the `docs/` folder for detailed implementation documentation:
-
-| Document | Path | Description |
-|----------|------|-------------|
-| Distance Calculator | `docs/architecture/distance_calculator.md` | Distance and fare calculation logic |
-| OSM Implementation | `docs/architecture/osm_implementation.md` | OpenStreetMap integration notes |
-| GitHub Repo Analysis | `docs/architecture/github_repo_analysis.md` | Repository structure analysis |
-| Git Implementation | `docs/git_implementation.md` | Git workflow and branching strategy |
-| Sprint 1 Progress | `docs/progress/sprint-1.md` | Sprint 1 tracking |
-| Feature #1 Auth | `docs/steps/feature-01-auth.md` | Authentication implementation steps |
-| Feature #2 Driver Onboarding | `docs/steps/feature-02-driver-onboarding.md` | Driver accreditation steps |
-| Feature #3 Ride Booking | `docs/steps/feature-03-ride-booking.md` | Ride booking implementation |
-| Feature #4 Trip Execution | `docs/steps/feature-04-trip-execution.md` | Trip execution and tracking |
-| GitHub Setup | `docs/steps/github-setup.md` | GitHub repository setup |
-| Error Log | `docs/ERROR_LOG.md` | Known issues and error tracking |
 
 ### Crow's Foot ERD
 The Crow's Foot ERD is captured in `docs/uml/er-diagram/eer_development.puml` (PlantUML). Render it with any PlantUML-compatible viewer to see entity relationships, cardinality, and constraints.
@@ -401,6 +409,32 @@ The E-ERD uses Crow's Foot notation to express:
 - **Mobile Application:** build a React Native or native mobile client using the same documented REST API.
 - **AI-Based Driver Matching:** explore matching based on ETA, distance, driver availability, service eligibility, and fairness only after reliable data and baseline rules exist.
 - **Additional improvements:** push notifications, promo codes, accessibility improvements, localization, advanced analytics, and better observability.
+
+---
+
+## Future Security Considerations
+
+- **JWT token rotation** and refresh token reuse detection
+- **Rate limiting** on authentication endpoints to prevent brute force
+- **Input sanitization** for all user-submitted addresses and notes
+- **HTTPS enforcement** in production with TLS certificates
+- **CORS restrictions** to allowed origins only
+- **WebSocket authentication** — verify JWT on connection; reject unauthorized riders/drivers
+- **SOS alert rate limiting** to prevent abuse
+- **Audit logging** for ride status changes, cancellations, and administrative actions
+- **Role-based field masking** — hide driver personal contact details from passengers unless ride is active
+- **Payment PCI-DSS compliance** — never store raw card data; use payment provider tokens
+
+---
+
+## Known Limitations
+
+- **Live Maps:** Google Maps integration is not implemented; OpenStreetMap/Leaflet is used instead with no API key required.
+- **Real Payments:** Production e-wallet payment processing (GCash/Maya) is not integrated; wallet and payment features are modeled but not connected to real payment gateways.
+- **Mobile App:** No native mobile client; the frontend is a web-based React SPA accessible via mobile browsers.
+- **Real-Time Tracking Scope:** WebSocket-based tracking is implemented for active rides only; offline driver location history is not persisted.
+- **SMS/OTP Delivery:** OTP verification is implemented in the backend but actual SMS gateway integration is not configured; OTP codes are simulated for development.
+- **Single Database Instance:** No database replication or clustering; single MySQL 8.0 instance is used for development and testing.
 
 ---
 
