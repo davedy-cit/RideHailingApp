@@ -282,13 +282,15 @@ Backend (`.env`):
 
 | Screen | Description | Image |
 |--------|-------------|-------|
-| Login Screen | JWT authentication login page for all user roles | \![Login Screen](docs/screenshots/login.png)\ |
-| Passenger Dashboard | Passenger homepage with ride booking and recent rides | \![Passenger Dashboard](docs/screenshots/PassengerDashboard.png)\ |
-| Ride Booking | Ride mode selection, fare estimate, and booking form | \![Ride Booking](docs/screenshots/PassengerBooking.png)\ |
-| Driver Dashboard | Driver online/offline toggle and ride request management | \![Driver Dashboard](docs/screenshots/DriverDashboard.png)\ |
-| Real-Time Tracking | Live map with driver location and ride status | \![Real-Time Tracking](docs/screenshots/tracking.png)\ |
-| LGU Officer Dashboard | Driver accreditation review and approval interface | \![LGU Dashboard](docs/screenshots/LGUOfficerDashboard.png)\ |
-| Administrator Dashboard | System metrics, user management, and surge pricing | \![Admin Dashboard](docs/screenshots/AdminDashboard.png)\ |
+| Login Screen | JWT authentication login page for all user roles | ![Login Screen](docs/screenshots/login.png) |
+| Passenger Dashboard | Passenger homepage with ride booking and recent rides | ![Passenger Dashboard](docs/screenshots/PassengerDashboard.png) |
+| Ride Booking | Ride mode selection, fare estimate, and booking form | ![Ride Booking](docs/screenshots/PassengerBooking.png) |
+| Driver Dashboard | Driver online/offline toggle and ride request management | ![Driver Dashboard](docs/screenshots/DriverDashboard.png) |
+| Real-Time Tracking | Live map with driver location and ride status | ![Real-Time Tracking](docs/screenshots/tracking.png) |
+| LGU Officer Dashboard | Driver accreditation review and approval interface | ![LGU Dashboard](docs/screenshots/LGUOfficerDashboard.png) |
+| Driver Reports & Analytics | Driver's earnings, trip statistics, and rating insights. | ![Driver Reports & Analytics](docs/screenshots/DriverReports&Analytics.png) |
+| Passenger Ride Reports & Analytics | Passenger's complete ride history, spending breakdown, and rating insights. | ![Passenger Ride Reports & Analytics](docs/screenshots/PassengerReports&Analytics.png) |
+| Administrator Dashboard | System metrics, user management, and surge pricing | ![Admin Dashboard](docs/screenshots/AdminDashboard.png) |
 
 ## Database E-ERD and UML Diagrams
 
