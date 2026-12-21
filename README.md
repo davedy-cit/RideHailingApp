@@ -95,7 +95,7 @@ Ride-hailing services in the Philippines must account for local transportation m
 - Fare calculation with base fare, distance rate, surge multiplier, and booking fee
 - Multi-leg trip support (Isang Biyahe) foundation
 
-**Project boundary:** The initial build covers booking, driver matching, ride execution, tracking, SOS alerts, and accreditation. Live production maps (OpenStreetMap / Leaflet), real e-wallet payment processing, and mobile native clients are future enhancements, not part of the initial scope.
+**Project boundary:** The initial build covers booking, driver matching, ride execution, tracking, SOS alerts, and accreditation. Live production maps (Google Maps API & browser Geolocation API), real e-wallet payment processing, and mobile native clients are future enhancements, not part of the initial scope.
 
 ---
 
