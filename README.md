@@ -387,21 +387,6 @@ The E-ERD uses Crow's Foot notation to express:
 
 ---
 
-## Future Security Considerations
-
-- **JWT token rotation** and refresh token reuse detection
-- **Rate limiting** on authentication endpoints to prevent brute force
-- **Input sanitization** for all user-submitted addresses and notes
-- **HTTPS enforcement** in production with TLS certificates
-- **CORS restrictions** to allowed origins only
-- **WebSocket authentication** — verify JWT on connection; reject unauthorized riders/drivers
-- **SOS alert rate limiting** to prevent abuse
-- **Audit logging** for ride status changes, cancellations, and administrative actions
-- **Role-based field masking** — hide driver personal contact details from passengers unless ride is active
-- **Payment PCI-DSS compliance** — never store raw card data; use payment provider tokens
-
----
-
 ## Future Enhancements
 
 - **Google Maps Integration:** display maps, geocode pickup/drop-off addresses, and calculate road distance or route-based fare estimates.
