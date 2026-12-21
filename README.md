@@ -283,13 +283,12 @@ Backend (`.env`):
 | Screen | Description | Image |
 |--------|-------------|-------|
 | Login Screen | JWT authentication login page for all user roles | \![Login Screen](docs/screenshots/login.png)\ |
-| Passenger Dashboard | Passenger homepage with ride booking and recent rides | \![Passenger Dashboard](docs/screenshots/passenger-dashboard.png)\ |
-| Ride Booking | Ride mode selection, fare estimate, and booking form | \![Ride Booking](docs/screenshots/ride-booking.png)\ |
-| Driver Dashboard | Driver online/offline toggle and ride request management | \![Driver Dashboard](docs/screenshots/driver-dashboard.png)\ |
+| Passenger Dashboard | Passenger homepage with ride booking and recent rides | \![Passenger Dashboard](docs/screenshots/PassengerDashboard.png)\ |
+| Ride Booking | Ride mode selection, fare estimate, and booking form | \![Ride Booking](docs/screenshots/PassengerBooking.png)\ |
+| Driver Dashboard | Driver online/offline toggle and ride request management | \![Driver Dashboard](docs/screenshots/DriverDashboard.png)\ |
 | Real-Time Tracking | Live map with driver location and ride status | \![Real-Time Tracking](docs/screenshots/tracking.png)\ |
-| LGU Officer Dashboard | Driver accreditation review and approval interface | \![LGU Dashboard](docs/screenshots/lgu-dashboard.png)\ |
-| Administrator Dashboard | System metrics, user management, and surge pricing | \![Admin Dashboard](docs/screenshots/admin-dashboard.png)\ |
-| SOS Alert | Emergency alert trigger and trusted contacts | \![SOS Alert](docs/screenshots/sos-alert.png)\ |
+| LGU Officer Dashboard | Driver accreditation review and approval interface | \![LGU Dashboard](docs/screenshots/LGUOfficerDashboard.png)\ |
+| Administrator Dashboard | System metrics, user management, and surge pricing | \![Admin Dashboard](docs/screenshots/AdminDashboard.png)\ |
 
 ## Database E-ERD and UML Diagrams
 
